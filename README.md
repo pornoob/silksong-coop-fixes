@@ -1,0 +1,38 @@
+# Silksong Coop Fixes
+
+Plugin de BepInEx 5 que corrige y mejora el mod **True Local Co-op** (SilksongCoop 0.1.1, de Nexus, código cerrado)
+para *Hollow Knight: Silksong* (GOG 1.0.30000). No reemplaza al mod: lo parchea con Harmony.
+
+## Qué hace
+- **Cámara:** mira hacia adelante y hacia abajo según hacia dónde vas; se descongela si queda pegada; trae a P2 si queda fuera de la pantalla.
+- **HUD de P2 igual al de P1:** máscaras, marco del blasón, carrete de seda con hilos animados, herramientas con su anillo de usos y habilidades.
+- **Equipo de P2:** se guarda al salir del juego.
+- **Golpes:** van a la jugadora que corresponde.
+- **Gusanos de arena:** agarran a la jugadora que está en la arena.
+- **Peligros:** pisadas seguras para reaparecer (nunca dentro del terreno ni sobre púas); P2 revive a P1 en un banco.
+- **Mandos:** P2 recupera su mando apretando un botón si se apagó.
+- **Agua y planeo:** vigilantes para no quedar trabadas.
+- **Bestia Campana:** las dos montadas durante el viaje.
+
+## Requisitos para compilar
+- .NET SDK 8 (en la Steam Deck está en `~/.dotnet`, instalado con `dotnet-install.sh`).
+- El juego instalado con BepInEx 5 y el mod SilksongCoop. El proyecto referencia los DLL del juego, que no van en el repositorio.
+
+## Compilar e instalar
+```bash
+./build.sh                       # usa el juego en /run/media/deck/SPCC/Hollow Knight Silksong
+GAME="/otra/ruta/al/juego" ./build.sh
+```
+El DLL queda en `BepInEx/plugins/SilksongCoopFixes/SilksongCoopCamera.dll`. El juego lo carga solo al arrancar:
+cerrarlo por completo y volver a abrirlo (volver al menú no basta).
+
+## Configuración
+`BepInEx/config/silksongcoop.camera.lookahead.cfg` (cámara, mandos, peligros, golpes).
+
+## Depurar
+Todo queda en `BepInEx/LogOutput.log` con etiquetas: `[Hit]`, `[Worm]`, `[Rescue]`, `[Hazard fix]`, `[Water fix]`,
+`[Float fix]`, `[HUD spool]`, `[Pad claim]`, `[Bell ride]`.
+
+## Notas
+- `decomp/` (código descompilado del juego y del mod) queda fuera del repositorio: no es nuestro.
+  Se regenera con `ilspycmd` 8.2.0.7535 (`DOTNET_ROLL_FORWARD=Major`).

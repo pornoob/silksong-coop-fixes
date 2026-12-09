@@ -1,0 +1,7 @@
+# Compilados
+src/bin/
+src/obj/
+# Código descompilado del juego y del mod original (no es nuestro: no se publica)
+decomp/
+/*.cs
+test/

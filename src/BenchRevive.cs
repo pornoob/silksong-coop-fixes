@@ -1,0 +1,96 @@
+// Con P1 caída, P2 revive a P1 en un banco apretando Arriba dentro de la zona del banco.
+//
+// El mod ya lo permite (CoopP1Down.TickBench), pero solo si P2 está a ±2.5 en x del centro (pivote) del objeto
+// RestBench, que casi nunca coincide con donde uno se para; el log mostró a P2 dentro del interactuable
+// 'RestBench' sin que reviviera. Aquí se usa la zona real: los interactuables en los que P2 está dentro
+// (CoopInteract.inside) que tengan un RestBench. Hace lo mismo que el mod: quita el capullo, cura a P2 y
+// revive a P1 al lado de P2 con toda la vida.
+using System;
+using System.Collections;
+using System.Reflection;
+using HarmonyLib;
+using UnityEngine;
+
+namespace SilksongCoopCamera;
+
+[HarmonyPatch]
+internal static class BenchRevivePatch
+{
+	private static Type p1DownType;
+	private static Func<bool> down;
+	private static FieldInfo inside;
+	private static Func<HeroActions> p2Actions;
+	private static Func<HeroController> p2Hero;
+	private static Action<string> cocoonRemove;
+	private static MethodInfo findSpot;
+	private static Action<int, string> setP2Health;
+	private static MethodInfo revive;
+	private static Func<float> invuln;
+
+	private static MethodBase TargetMethod()
+	{
+		p1DownType = AccessTools.TypeByName("SilksongCoop.CoopP1Down");
+		down = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(p1DownType, "Down"));
+		inside = AccessTools.Field(AccessTools.TypeByName("SilksongCoop.CoopInteract"), "inside");
+		Type pt = AccessTools.TypeByName("SilksongCoop.PlayerTwo");
+		p2Actions = AccessTools.MethodDelegate<Func<HeroActions>>(AccessTools.PropertyGetter(pt, "Actions"));
+		p2Hero = AccessTools.MethodDelegate<Func<HeroController>>(AccessTools.PropertyGetter(pt, "Hero"));
+		cocoonRemove = AccessTools.MethodDelegate<Action<string>>(AccessTools.Method(AccessTools.TypeByName("SilksongCoop.CoopCocoon"), "Remove"));
+		findSpot = AccessTools.Method(AccessTools.TypeByName("SilksongCoop.CoopPlacement"), "FindSpotNear");
+		setP2Health = AccessTools.MethodDelegate<Action<int, string>>(AccessTools.Method(AccessTools.TypeByName("SilksongCoop.CoopHealth"), "SetP2HealthWhileUp"));
+		revive = AccessTools.Method(p1DownType, "Revive");
+		invuln = AccessTools.MethodDelegate<Func<float>>(AccessTools.PropertyGetter(p1DownType, "BenchInvulnSeconds"));
+		return AccessTools.Method(p1DownType, "Tick");
+	}
+
+	private static void Postfix()
+	{
+		try
+		{
+			if (!down())
+			{
+				return;
+			}
+			HeroActions a = p2Actions();
+			HeroController p1 = HeroController.UnsafeInstance;
+			HeroController p2 = p2Hero();
+			if (a == null || p1 == null || p2 == null || !a.Up.WasPressed || !p2.cState.onGround)
+			{
+				return;
+			}
+			if (!(down()))
+			{
+				return;
+			}
+			MonoBehaviour bench = null;
+			foreach (object o in (IEnumerable)inside.GetValue(null))
+			{
+				var c = o as Component;
+				if (c == null)
+				{
+					continue;
+				}
+				var rb = c.GetComponentInParent<RestBench>(true) ?? c.GetComponentInChildren<RestBench>(true);
+				if (rb != null && rb.GetComponentInParent<HeroController>(true) == null)
+				{
+					bench = rb;
+					break;
+				}
+			}
+			if (bench == null)
+			{
+				return;
+			}
+			cocoonRemove("P2 rested at a bench");
+			object[] args = { p2, p2.cState.facingRight ? 1 : -1, true, null };
+			var at = (Vector3)findSpot.Invoke(null, args);
+			setP2Health(int.MaxValue, "P2 rested at a bench");
+			revive.Invoke(null, new object[] { p1, at, int.MaxValue, invuln(), "P2 rested at a bench" });
+			Plugin.Log.LogInfo($"[Bench revive] P2 pressed Up inside bench '{bench.name}' while P1 was down: P1 back next to P2 at {at} ({args[3]})");
+		}
+		catch (Exception e)
+		{
+			Plugin.Log.LogWarning("[Bench revive] failed: " + e);
+		}
+	}
+}

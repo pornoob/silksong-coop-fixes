@@ -1,0 +1,638 @@
+// Arreglos a SilksongCoop 0.1.1 que no son de cámara.
+//
+// 1. Equipo de P2: CoopBuild guarda P2Build_slotN.json con JsonUtility, que descarta las listas de clases
+//    del mod (Crests, Extra, Amounts): el archivo queda solo con el emblema y P2 pierde sus herramientas al
+//    salir del juego. Aquí se cambia JsonUtility por un JSON propio en CoopBuild.Save y CoopBuild.Load.
+//
+// 2. Arena movediza (SINK, p. ej. Coral_02): el "último suelo firme" del mod es cualquier punto con onGround,
+//    también encima de la arena. P1 reaparece en la arena y muere en bucle, y el capullo queda en la arena.
+//    Si P1 vuelve a morir por un peligro poco después de reaparecer, o queda en capullo por un peligro,
+//    se usa el punto de reaparición del juego (PlayerData.hazardRespawnLocation), que es seguro.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Text;
+using HarmonyLib;
+using UnityEngine;
+
+namespace SilksongCoopCamera;
+
+internal static class MiniJson
+{
+	public static string ToJson(object obj, bool pretty)
+	{
+		var sb = new StringBuilder();
+		Write(sb, obj, pretty ? 0 : -1);
+		return sb.ToString();
+	}
+
+	private static void Indent(StringBuilder sb, int level)
+	{
+		if (level >= 0)
+		{
+			sb.Append('\n').Append(' ', level * 4);
+		}
+	}
+
+	private static void Write(StringBuilder sb, object v, int level)
+	{
+		int inner = level >= 0 ? level + 1 : -1;
+		switch (v)
+		{
+		case null:
+			sb.Append("null");
+			return;
+		case string s:
+			WriteString(sb, s);
+			return;
+		case bool b:
+			sb.Append(b ? "true" : "false");
+			return;
+		case int or long or short or byte:
+			sb.Append(Convert.ToInt64(v, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture));
+			return;
+		case float or double:
+			sb.Append(Convert.ToDouble(v, CultureInfo.InvariantCulture).ToString("R", CultureInfo.InvariantCulture));
+			return;
+		case IList list:
+		{
+			sb.Append('[');
+			for (int i = 0; i < list.Count; i++)
+			{
+				if (i > 0) sb.Append(',');
+				Indent(sb, inner);
+				Write(sb, list[i], inner);
+			}
+			if (list.Count > 0) Indent(sb, level);
+			sb.Append(']');
+			return;
+		}
+		}
+		sb.Append('{');
+		bool first = true;
+		foreach (FieldInfo f in v.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public))
+		{
+			if (!first) sb.Append(',');
+			first = false;
+			Indent(sb, inner);
+			WriteString(sb, f.Name);
+			sb.Append(level >= 0 ? ": " : ":");
+			Write(sb, f.GetValue(v), inner);
+		}
+		if (!first) Indent(sb, level);
+		sb.Append('}');
+	}
+
+	private static void WriteString(StringBuilder sb, string s)
+	{
+		sb.Append('"');
+		foreach (char c in s)
+		{
+			switch (c)
+			{
+			case '"': sb.Append("\\\""); break;
+			case '\\': sb.Append("\\\\"); break;
+			case '\n': sb.Append("\\n"); break;
+			case '\r': sb.Append("\\r"); break;
+			case '\t': sb.Append("\\t"); break;
+			default:
+				if (c < ' ') sb.Append("\\u").Append(((int)c).ToString("x4"));
+				else sb.Append(c);
+				break;
+			}
+		}
+		sb.Append('"');
+	}
+
+	// --- reading ---
+
+	public static object FromJson(string json, Type type)
+	{
+		int i = 0;
+		object tree = Parse(json, ref i);
+		return Map(tree, type);
+	}
+
+	private static object Map(object node, Type type)
+	{
+		if (node == null) return type.IsValueType ? Activator.CreateInstance(type) : null;
+		if (type == typeof(string)) return node as string ?? Convert.ToString(node, CultureInfo.InvariantCulture);
+		if (type == typeof(int)) return Convert.ToInt32(node, CultureInfo.InvariantCulture);
+		if (type == typeof(float)) return Convert.ToSingle(node, CultureInfo.InvariantCulture);
+		if (type == typeof(bool)) return node is bool b && b;
+		if (typeof(IList).IsAssignableFrom(type) && type.IsGenericType)
+		{
+			var list = (IList)Activator.CreateInstance(type);
+			Type item = type.GetGenericArguments()[0];
+			if (node is List<object> arr)
+			{
+				foreach (object o in arr) list.Add(Map(o, item));
+			}
+			return list;
+		}
+		object obj = Activator.CreateInstance(type, nonPublic: true);
+		if (node is Dictionary<string, object> dict)
+		{
+			foreach (FieldInfo f in type.GetFields(BindingFlags.Instance | BindingFlags.Public))
+			{
+				if (dict.TryGetValue(f.Name, out object v))
+				{
+					f.SetValue(obj, Map(v, f.FieldType));
+				}
+			}
+		}
+		return obj;
+	}
+
+	private static void Skip(string s, ref int i)
+	{
+		while (i < s.Length && char.IsWhiteSpace(s[i])) i++;
+	}
+
+	private static object Parse(string s, ref int i)
+	{
+		Skip(s, ref i);
+		if (i >= s.Length) throw new FormatException("unexpected end of JSON");
+		char c = s[i];
+		if (c == '{')
+		{
+			var d = new Dictionary<string, object>();
+			i++;
+			Skip(s, ref i);
+			if (s[i] == '}') { i++; return d; }
+			while (true)
+			{
+				Skip(s, ref i);
+				string key = ParseString(s, ref i);
+				Skip(s, ref i);
+				if (s[i++] != ':') throw new FormatException("expected ':'");
+				d[key] = Parse(s, ref i);
+				Skip(s, ref i);
+				char e = s[i++];
+				if (e == '}') return d;
+				if (e != ',') throw new FormatException("expected ',' or '}'");
+			}
+		}
+		if (c == '[')
+		{
+			var l = new List<object>();
+			i++;
+			Skip(s, ref i);
+			if (s[i] == ']') { i++; return l; }
+			while (true)
+			{
+				l.Add(Parse(s, ref i));
+				Skip(s, ref i);
+				char e = s[i++];
+				if (e == ']') return l;
+				if (e != ',') throw new FormatException("expected ',' or ']'");
+			}
+		}
+		if (c == '"') return ParseString(s, ref i);
+		if (s.Substring(i).StartsWith("true")) { i += 4; return true; }
+		if (s.Substring(i).StartsWith("false")) { i += 5; return false; }
+		if (s.Substring(i).StartsWith("null")) { i += 4; return null; }
+		int start = i;
+		while (i < s.Length && "+-0123456789.eE".IndexOf(s[i]) >= 0) i++;
+		return double.Parse(s.Substring(start, i - start), CultureInfo.InvariantCulture);
+	}
+
+	private static string ParseString(string s, ref int i)
+	{
+		if (s[i] != '"') throw new FormatException("expected string");
+		i++;
+		var sb = new StringBuilder();
+		while (s[i] != '"')
+		{
+			char c = s[i++];
+			if (c != '\\') { sb.Append(c); continue; }
+			char e = s[i++];
+			switch (e)
+			{
+			case 'n': sb.Append('\n'); break;
+			case 'r': sb.Append('\r'); break;
+			case 't': sb.Append('\t'); break;
+			case 'b': sb.Append('\b'); break;
+			case 'f': sb.Append('\f'); break;
+			case 'u': sb.Append((char)int.Parse(s.Substring(i, 4), NumberStyles.HexNumber)); i += 4; break;
+			default: sb.Append(e); break;
+			}
+		}
+		i++;
+		return sb.ToString();
+	}
+}
+
+[HarmonyPatch]
+internal static class BuildSavePatch
+{
+	private static MethodBase TargetMethod() => AccessTools.Method(AccessTools.TypeByName("SilksongCoop.CoopBuild"), "Save");
+
+	public static string ToJson(object obj, bool pretty) => MiniJson.ToJson(obj, pretty);
+
+	private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
+	{
+		MethodInfo unity = AccessTools.Method(typeof(JsonUtility), nameof(JsonUtility.ToJson), new[] { typeof(object), typeof(bool) });
+		int n = 0;
+		foreach (CodeInstruction ins in code)
+		{
+			if (ins.Calls(unity))
+			{
+				ins.operand = AccessTools.Method(typeof(BuildSavePatch), nameof(ToJson));
+				n++;
+			}
+			yield return ins;
+		}
+		Plugin.Log.LogInfo($"[Build fix] CoopBuild.Save: {n} JsonUtility.ToJson call(s) replaced");
+	}
+}
+
+[HarmonyPatch]
+internal static class BuildLoadPatch
+{
+	private static Type buildFile;
+
+	private static MethodBase TargetMethod()
+	{
+		Type t = AccessTools.TypeByName("SilksongCoop.CoopBuild");
+		buildFile = AccessTools.Inner(t, "BuildFile");
+		return AccessTools.Method(t, "Load");
+	}
+
+	public static object FromJson(string json) => MiniJson.FromJson(json, buildFile);
+
+	private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code)
+	{
+		int n = 0;
+		foreach (CodeInstruction ins in code)
+		{
+			if (ins.operand is MethodInfo m && m.DeclaringType == typeof(JsonUtility) && m.Name == "FromJson" && m.IsGenericMethod)
+			{
+				ins.opcode = OpCodes.Call;
+				ins.operand = AccessTools.Method(typeof(BuildLoadPatch), nameof(FromJson));
+				yield return ins;
+				yield return new CodeInstruction(OpCodes.Castclass, buildFile);
+				n++;
+				continue;
+			}
+			yield return ins;
+		}
+		Plugin.Log.LogInfo($"[Build fix] CoopBuild.Load: {n} JsonUtility.FromJson call(s) replaced");
+	}
+}
+
+internal static class SafeSpot
+{
+	// What makes a spot unsafe: quicksand (SandRegion) or a hazard collider (spikes, acid, sink...) around the
+	// hero's body or just under the feet. Null if the spot is fine.
+	public static string Danger(Vector3 pos)
+	{
+		var probes = new[] { (Vector2)pos, (Vector2)pos + new Vector2(0f, -1.2f), (Vector2)pos + new Vector2(0f, -2f) };
+		foreach (Vector2 p in probes)
+		{
+			foreach (Collider2D c in Physics2D.OverlapCircleAll(p, 0.8f))
+			{
+				if (c == null)
+				{
+					continue;
+				}
+				if (c.GetComponent<SandRegion>() != null)
+				{
+					return "quicksand ('" + c.name + "')";
+				}
+				DamageHero d = c.GetComponent<DamageHero>();
+				if (d != null && d.hazardType != GlobalEnums.HazardType.ENEMY && d.hazardType != GlobalEnums.HazardType.NON_HAZARD)
+				{
+					return d.hazardType + " ('" + c.name + "')";
+				}
+			}
+		}
+		return null;
+	}
+
+	private static int terrainMask = -1;
+
+	// True if a hero standing at pos would be inside solid terrain (buried in the ground or a wall).
+	public static bool InSolid(HeroController h, Vector3 pos)
+	{
+		if (terrainMask < 0)
+		{
+			int l = LayerMask.NameToLayer("Terrain");
+			terrainMask = l >= 0 ? 1 << l : 1 << 8;
+		}
+		Collider2D body = h != null ? h.GetComponent<Collider2D>() : null;
+		Vector2 offset = body != null ? (Vector2)(body.bounds.center - h.transform.position) : Vector2.zero;
+		Vector2 size = body != null ? (Vector2)body.bounds.size * 0.7f : new Vector2(0.4f, 0.9f);
+		foreach (Collider2D c in Physics2D.OverlapBoxAll((Vector2)pos + offset, size, 0f, terrainMask))
+		{
+			if (c != null && !c.isTrigger && c.enabled)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// Recent spots where a player stood on solid ground, out of sand and hazards, in this scene.
+	private static readonly List<Vector3> recent = new List<Vector3>();
+	private static string recentScene;
+	private static float nextSample;
+	private static float buriedFor;
+
+	private static bool GoodFooting(HeroController h)
+	{
+		return h != null && h.gameObject.activeInHierarchy && h.cState.onGround && !h.cState.dead && !h.cState.hazardDeath
+			&& !h.cState.hazardRespawning && !h.cState.transitioning && !HitFixPatch.InSand(h) && Danger(h.transform.position) == null
+			&& !InSolid(h, h.transform.position);
+	}
+
+	// Called every frame: remembers safe footings, and pulls out a player stuck inside the terrain.
+	public static void Track(HeroController p1, HeroController p2)
+	{
+		string scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+		if (scene != recentScene)
+		{
+			recentScene = scene;
+			recent.Clear();
+			buriedFor = 0f;
+		}
+		if (Time.unscaledTime >= nextSample)
+		{
+			nextSample = Time.unscaledTime + 0.5f;
+			foreach (HeroController h in new[] { p1, p2 })
+			{
+				if (GoodFooting(h))
+				{
+					Vector3 p = h.transform.position;
+					if (!recent.Exists(r => Vector2.Distance(r, p) <= 1.5f))
+					{
+						recent.Add(p);
+						if (recent.Count > 40)
+						{
+							recent.RemoveAt(0);
+						}
+					}
+				}
+			}
+		}
+		// Buried: a living, controllable player whose body overlaps solid terrain for 1 s goes to the last safe footing.
+		HeroController stuck = null;
+		foreach (HeroController h in new[] { p1, p2 })
+		{
+			if (h != null && h.gameObject.activeInHierarchy && !h.cState.dead && !h.cState.hazardDeath && !h.cState.hazardRespawning
+				&& !h.cState.transitioning && h.acceptingInput && InSolid(h, h.transform.position))
+			{
+				stuck = h;
+			}
+		}
+		buriedFor = stuck != null ? buriedFor + Time.unscaledDeltaTime : 0f;
+		if (buriedFor >= 1f && Nearest(stuck, stuck.transform.position, out Vector3 to))
+		{
+			buriedFor = 0f;
+			Plugin.Log.LogInfo($"[Hazard fix] {(stuck == p1 ? "P1" : "P2")} stuck inside the terrain at {stuck.transform.position}; moved to the last safe footing {to}");
+			to.z = stuck.transform.position.z;
+			stuck.transform.position = to;
+			var rb = stuck.GetComponent<Rigidbody2D>();
+			if (rb != null)
+			{
+				rb.linearVelocity = Vector2.zero;
+			}
+		}
+	}
+
+	// The remembered safe footing closest to near, still free of terrain and danger.
+	public static bool Nearest(HeroController h, Vector3 near, out Vector3 pos)
+	{
+		pos = Vector3.zero;
+		if (recentScene != UnityEngine.SceneManagement.SceneManager.GetActiveScene().name)
+		{
+			return false;
+		}
+		float best = float.MaxValue;
+		for (int i = recent.Count - 1; i >= 0; i--)
+		{
+			Vector3 p = recent[i];
+			if (InSolid(h, p) || Danger(p) != null)
+			{
+				continue;
+			}
+			float d = Vector2.Distance(p, near);
+			if (d < best)
+			{
+				best = d;
+				pos = p;
+			}
+		}
+		return best < float.MaxValue;
+	}
+
+	// A safe spot for P1 near P2: the closest remembered safe footing; else the game's hazard respawn point
+	// for this room, on the ground, if a hero fits there. False if neither.
+	public static bool Get(out Vector3 pos)
+	{
+		HeroController hero = HeroController.UnsafeInstance;
+		Vector3 near = hero != null ? hero.transform.position : Vector3.zero;
+		try
+		{
+			var p2 = (HeroController)AccessTools.Property(AccessTools.TypeByName("SilksongCoop.PlayerTwo"), "Hero").GetValue(null);
+			if (p2 != null && p2.gameObject.activeInHierarchy)
+			{
+				near = p2.transform.position;
+			}
+		}
+		catch
+		{
+		}
+		if (Nearest(hero, near, out pos))
+		{
+			pos.z = hero.transform.position.z;
+			return true;
+		}
+		if (!GetRoomRespawn(out pos))
+		{
+			return false;
+		}
+		if (InSolid(hero, pos))
+		{
+			Plugin.Log.LogInfo($"[Hazard fix] the room's hazard respawn {pos} is inside the terrain; not using it");
+			return false;
+		}
+		return true;
+	}
+
+	// The game's own hazard respawn point for this room, on the ground. False if there isn't one.
+	public static bool GetRoomRespawn(out Vector3 pos)
+	{
+		pos = Vector3.zero;
+		HeroController p1 = HeroController.UnsafeInstance;
+		PlayerData pd = PlayerData.instance;
+		if (p1 == null || pd == null)
+		{
+			return false;
+		}
+		Vector3 loc = pd.hazardRespawnLocation;
+		if (loc == Vector3.zero)
+		{
+			return false;
+		}
+		pos = p1.FindGroundPoint(loc, useExtended: true);
+		pos.z = p1.transform.position.z;
+		return true;
+	}
+}
+
+[HarmonyPatch]
+internal static class P1HazardReturnPatch
+{
+	private const float LoopWindow = 15f;
+	private const float LoopRadius = 8f;
+
+	private static float lastTime = -100f;
+	private static Vector3 lastSpot;
+
+	private static MethodBase TargetMethod() => AccessTools.Method(AccessTools.TypeByName("SilksongCoop.CoopHazard"), "P1SpotNearP2");
+
+	internal static BepInEx.Configuration.ConfigEntry<bool> Always;
+
+	// Called once for each P1 hazard return. P1 comes back next to P2 (the mod's choice) when that spot is
+	// solid ground; if it lies on quicksand or another hazard, or P1 just died there, P1 goes to the room's
+	// hazard respawn instead. With HazardReturnAlwaysSafeSpot, always the room's hazard respawn.
+	private static void Postfix(ref Vector3 __result, ref string how)
+	{
+		float now = Time.unscaledTime;
+		bool loop = now - lastTime < LoopWindow && Vector2.Distance(__result, lastSpot) < LoopRadius;
+		lastTime = now;
+		lastSpot = __result;
+		string danger = SafeSpot.Danger(__result);
+		bool always = Always != null && Always.Value;
+		string why = always ? "always" : danger != null ? "next to P2 is " + danger : loop ? "died there just before" : null;
+		if (why == null)
+		{
+			Plugin.Log.LogInfo($"[Hazard fix] P1 returns next to P2 at {__result}: solid ground ({how})");
+			return;
+		}
+		if (SafeSpot.Get(out Vector3 safe))
+		{
+			Plugin.Log.LogInfo($"[Hazard fix] P1 returns at a safe footing {safe} instead of {__result} ({why}; {how})");
+			how = "safe footing";
+			__result = safe;
+			lastSpot = safe;
+		}
+	}
+}
+
+[HarmonyPatch]
+internal static class P1CocoonPatch
+{
+	private static Type t;
+
+	private static MethodBase TargetMethod()
+	{
+		t = AccessTools.TypeByName("SilksongCoop.CoopP1Down");
+		return AccessTools.Method(t, "PlaceCocoon");
+	}
+
+	private static void Prefix()
+	{
+		if (!(bool)AccessTools.Field(t, "downByHazard").GetValue(null) || !SafeSpot.Get(out Vector3 safe))
+		{
+			return;
+		}
+		AccessTools.Field(t, "p1LastSafe").SetValue(null, safe);
+		AccessTools.Field(t, "p1LastSafeScene").SetValue(null, AccessTools.Field(t, "downScene").GetValue(null));
+		AccessTools.Field(t, "downPos").SetValue(null, safe);
+		Plugin.Log.LogInfo($"[Hazard fix] P1's cocoon goes to a safe footing {safe}, not the last footing (may be quicksand)");
+	}
+}
+
+[HarmonyPatch]
+internal static class P2CocoonPatch
+{
+	private static Type t;
+
+	private static MethodBase TargetMethod()
+	{
+		t = AccessTools.TypeByName("SilksongCoop.CoopHealth");
+		return AccessTools.Method(t, "PlaceCocoon");
+	}
+
+	private static void Prefix()
+	{
+		if (!(bool)AccessTools.Field(t, "downByHazard").GetValue(null) || !SafeSpot.Get(out Vector3 safe))
+		{
+			return;
+		}
+		GameManager gm = GameManager.instance;
+		AccessTools.Field(t, "lastSafePos").SetValue(null, safe);
+		AccessTools.Field(t, "lastSafeScene").SetValue(null, gm != null ? gm.GetSceneNameString() : null);
+		AccessTools.Field(t, "downPos").SetValue(null, safe);
+		Plugin.Log.LogInfo($"[Hazard fix] P2's cocoon goes to the room's hazard respawn {safe}, not the last footing (may be quicksand)");
+	}
+}
+
+// P2's hazard return (and other "bring P2 to P1" moves) put P2 on P1's spot. With P1 down, P1's hidden body
+// can hang over spikes, so P2 dies again and again. Then P2 goes to the nearest remembered safe footing; the
+// same if P1's spot is a hazard or P2 just died there.
+[HarmonyPatch]
+internal static class P2ReturnPatch
+{
+	private static Func<bool> p1Down;
+	private static Func<HeroController> p2Hero;
+	private static Vector3 before;
+	private static float lastTime = -100f;
+	private static Vector3 lastSpot;
+
+	private static MethodBase TargetMethod()
+	{
+		p1Down = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(AccessTools.TypeByName("SilksongCoop.CoopP1Down"), "Down"));
+		p2Hero = AccessTools.MethodDelegate<Func<HeroController>>(AccessTools.PropertyGetter(AccessTools.TypeByName("SilksongCoop.PlayerTwo"), "Hero"));
+		return AccessTools.Method(AccessTools.TypeByName("SilksongCoop.PlayerTwoSpawner"), "TeleportToP1");
+	}
+
+	private static void Prefix()
+	{
+		HeroController p2 = p2Hero();
+		before = p2 != null ? p2.transform.position : Vector3.zero;
+	}
+
+	private static void Postfix()
+	{
+		try
+		{
+			HeroController p2 = p2Hero();
+			if (p2 == null)
+			{
+				return;
+			}
+			Vector3 at = p2.transform.position;
+			float now = Time.unscaledTime;
+			bool loop = now - lastTime < 10f && Vector2.Distance(at, lastSpot) < 3f;
+			lastTime = now;
+			lastSpot = at;
+			string danger = SafeSpot.Danger(at);
+			string why = p1Down() ? "P1 is down (its hidden body is no place to stand)" : danger != null ? "P1's spot is " + danger : loop ? "P2 was just brought here" : null;
+			HeroController p1 = HeroController.UnsafeInstance;
+			Vector3 near = p1Down() || p1 == null ? before : p1.transform.position;
+			if (why == null || !SafeSpot.Nearest(p2, near, out Vector3 safe))
+			{
+				return;
+			}
+			safe.z = at.z;
+			p2.transform.position = safe;
+			var rb = p2.GetComponent<Rigidbody2D>();
+			if (rb != null)
+			{
+				rb.linearVelocity = Vector2.zero;
+			}
+			lastSpot = safe;
+			Plugin.Log.LogInfo($"[Hazard fix] P2 goes to a safe footing {safe} instead of {at} ({why})");
+		}
+		catch (Exception e)
+		{
+			Plugin.Log.LogWarning("[Hazard fix] P2 return: " + e.Message);
+		}
+	}
+}
