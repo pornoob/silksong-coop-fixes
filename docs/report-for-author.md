@@ -2,7 +2,7 @@
 
 Hi! My partner and I play Silksong with your mod on a Steam Deck, and we love it. While playing we ran into
 several bugs. I wrote a small BepInEx add-on that patches them with Harmony, without touching your DLL. Source:
-<GITHUB LINK>. Below is each bug, the root cause we found, and how the add-on fixes it, in case you want to
+https://github.com/pornoob/silksong-coop-fixes. Below is each bug, the root cause we found, and how the add-on fixes it, in case you want to
 fold any of it into the mod. Status: ✅ confirmed in game, 🧪 fix written but not confirmed yet.
 
 ## Gameplay
