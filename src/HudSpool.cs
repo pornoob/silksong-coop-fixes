@@ -90,6 +90,7 @@ internal static class HudSpool
 		if (tk != null)
 		{
 			l.Coll = tk.Collection; l.Id = tk.spriteId; l.TkColor = tk.color;
+			if (l.Coll == null) l.Id = -1; // a tk2d piece without a collection: nothing to restore (avoids a resolve/clear loop)
 			l.CollName = l.Coll != null ? l.Coll.name : "";
 			l.SprName = tk.CurrentSprite != null ? tk.CurrentSprite.name : "";
 		}
