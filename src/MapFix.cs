@@ -13,11 +13,12 @@ internal static class MapFix
 {
 	private static readonly Dictionary<HeroController, float> busySince = new Dictionary<HeroController, float>();
 	private static bool dumped;
+	private static float nextSkipLog;
 
 	public static void Tick()
 	{
 		var gm = GameManager.instance;
-		if (gm == null || gm.GameState != GlobalEnums.GameState.PLAYING || gm.isPaused || Time.timeScale <= Mathf.Epsilon)
+		if (gm == null || gm.GameState != GlobalEnums.GameState.PLAYING || Time.timeScale <= Mathf.Epsilon)
 		{
 			busySince.Clear();
 			return;
@@ -69,13 +70,22 @@ internal static class MapFix
 		{
 			return;
 		}
-		string start = f.Fsm.StartState;
+		// Rest is 'Inactive' (start 'Pause' -> 'Init' -> 'Reset Timer' -> 'Inactive'). States that show the quick
+		// map while the button is held wait for it; the closing states ('Close Map' waits on a tk2d animation that
+		// P2's never finishes) must end on their own, held or not.
+		const string start = "Reset Timer";
 		string st = f.ActiveStateName;
-		bool resting = string.IsNullOrEmpty(st) || st == start || st == "Idle" || st == "Init" || st == "Inactive";
-		bool holding = actions != null && (actions.QuickMap.IsPressed || actions.OpenInventoryMap.IsPressed);
+		bool resting = string.IsNullOrEmpty(st) || st == "Inactive" || st == "Pause" || st == "Init" || st == "Reset Timer" || st == "No Inv" || st == "Photo Ready" || st == "Game Freeze" || st == "Unfreeze";
+		bool showing = st == "Open Map" || st == "Map Idle" || st == "Walk Left" || st == "Walk Right" || st == "Turn L?" || st == "Turn R?";
+		bool holding = showing && actions != null && (actions.QuickMap.IsPressed || actions.OpenInventoryMap.IsPressed);
 		if (!resting)
 		{
 			Dump(f);
+		}
+		if (!resting && (holding || h.cState.dead || h.cState.transitioning) && Time.unscaledTime >= nextSkipLog)
+		{
+			nextSkipLog = Time.unscaledTime + 5f;
+			Plugin.Log.LogInfo($"[Map fix] {who} in '{st}', waiting: holding {holding}, dead {h.cState.dead}, transitioning {h.cState.transitioning}, paused {GameManager.instance.isPaused}");
 		}
 		if (resting || holding || h.cState.dead || h.cState.transitioning)
 		{
@@ -93,7 +103,7 @@ internal static class MapFix
 		}
 		busySince.Remove(h);
 		var inv = GameManager.instance.inventoryFSM;
-		Plugin.Log.LogInfo($"[Map fix] {who}'s 'Map Control' stuck in '{st}' for 1.5s with the map button up (relinquished {h.controlReqlinquished}, input {h.acceptingInput}, "
+		Plugin.Log.LogInfo($"[Map fix] {who}'s 'Map Control' stuck in '{st}' for 1.5s (relinquished {h.controlReqlinquished}, input {h.acceptingInput}, "
 			+ $"isInventoryOpen {PlayerData.instance?.isInventoryOpen}, inventory FSM '{(inv != null ? inv.ActiveStateName : "?")}'); back to '{start}' and control given back");
 		bool p2 = who == "P2" && FloatFix.EnterP2 != null;
 		if (p2) FloatFix.EnterP2();
