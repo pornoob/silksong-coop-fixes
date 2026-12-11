@@ -1,7 +1,7 @@
 // Balneario de la caravana de pulgas (Room_Caravan_Spa): su FSM de curación suma vida y seda solo al héroe de P1
 // (la región "Spa Region" ignora el cuerpo de P2). La vida de P2 se llenaba de rebote (el mod la llena cuando P1
 // llega al máximo), la seda no. Aquí: mientras P2 está dentro de un agua de balneario (SurfaceWaterRegion con
-// UseSpaAnims), cada 0.5 s recibe +1 de vida y +1 de seda hasta el máximo, como P1.
+// UseSpaAnims), cada 0.6 s recibe +1 de vida y +1 de seda hasta el máximo, como P1.
 using System;
 using HarmonyLib;
 using UnityEngine;
@@ -16,6 +16,7 @@ internal static class SpaFix
 	private static bool ready, failed;
 	private static float next;
 	private static bool logged;
+	private static bool stopFailed;
 	private static float lastInSpa = -10f;
 
 	private static bool Init()
@@ -149,7 +150,19 @@ internal static class SpaFix
 		{
 			return;
 		}
-		StopP1Heal(); // every frame, not every 0.6 s: test 1 let P1 get a silk before it ran
+		// every frame, not every 0.6 s: test 1 let P1 get a silk before it ran. A failure here must not stop P2's part.
+		try
+		{
+			StopP1Heal();
+		}
+		catch (Exception e)
+		{
+			if (!stopFailed)
+			{
+				stopFailed = true;
+				Plugin.Log.LogWarning("[Spa fix] StopP1Heal: " + e);
+			}
+		}
 		if (Time.unscaledTime < next)
 		{
 			return;
@@ -221,6 +234,40 @@ internal static class SpaHealBlockPatch
 			Plugin.Log.LogInfo($"[Spa fix] blocked '{__instance.GetType().Name}' of the spa heal (state '{__instance.State?.Name}'): P1 is not in the water");
 		}
 		__instance.Finish();
+		return false;
+	}
+}
+
+// P2's body never drives the spa's FSMs: they act on "Hero" (= P1); P2 is healed by SpaFix.Tick. Without this,
+// P2 leaving the water sent LEAVE -> STOP HEAL while P1 was still soaking, and P2 entering alone started the heal,
+// splash and glows on P1. (Found by Fable's review.) Covers enter, exit and stay: the mod routes all through ShouldIgnore.
+[HarmonyPatch]
+internal static class SpaTriggerP2Patch
+{
+	private static System.Reflection.MethodBase TargetMethod()
+	{
+		return AccessTools.Method(AccessTools.TypeByName("SilksongCoop.Patches.SceneTriggerGuard"), "ShouldIgnore");
+	}
+
+	private static bool loggedOnce;
+
+	private static bool Prefix(Component receiver, Collider2D other, ref bool __result)
+	{
+		if (receiver == null || other == null || receiver.gameObject.name != "Spa Region")
+		{
+			return true;
+		}
+		HeroController p2 = FloatFix.P2Hero != null ? FloatFix.P2Hero() : null;
+		if (p2 == null || other.GetComponentInParent<HeroController>() != p2)
+		{
+			return true;
+		}
+		if (!loggedOnce)
+		{
+			loggedOnce = true;
+			Plugin.Log.LogInfo("[Spa fix] P2's body kept out of the 'Spa Region' trigger (logged once)");
+		}
+		__result = true;
 		return false;
 	}
 }
