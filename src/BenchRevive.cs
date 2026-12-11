@@ -26,6 +26,7 @@ internal static class BenchRevivePatch
 	private static Action<int, string> setP2Health;
 	private static MethodInfo revive;
 	private static Func<float> invuln;
+	private static MethodInfo isBench;
 
 	private static MethodBase TargetMethod()
 	{
@@ -40,6 +41,9 @@ internal static class BenchRevivePatch
 		setP2Health = AccessTools.MethodDelegate<Action<int, string>>(AccessTools.Method(AccessTools.TypeByName("SilksongCoop.CoopHealth"), "SetP2HealthWhileUp"));
 		revive = AccessTools.Method(p1DownType, "Revive");
 		invuln = AccessTools.MethodDelegate<Func<float>>(AccessTools.PropertyGetter(p1DownType, "BenchInvulnSeconds"));
+		// The mod's own bench test ("Bench Control" FSM up to 4 parents, or RestBenchHelper): Belltown's bench has
+		// no RestBench component near its interactable, so the RestBench lookup missed it.
+		isBench = AccessTools.Method(AccessTools.TypeByName("SilksongCoop.CoopBench"), "IsBench");
 		return AccessTools.Method(p1DownType, "Tick");
 	}
 
@@ -54,7 +58,7 @@ internal static class BenchRevivePatch
 			HeroActions a = p2Actions();
 			HeroController p1 = HeroController.UnsafeInstance;
 			HeroController p2 = p2Hero();
-			if (a == null || p1 == null || p2 == null || !a.Up.WasPressed || !p2.cState.onGround)
+			if (a == null || p1 == null || p2 == null || !(a.Up.WasPressed || a.Down.WasPressed))
 			{
 				return;
 			}
@@ -62,7 +66,8 @@ internal static class BenchRevivePatch
 			{
 				return;
 			}
-			MonoBehaviour bench = null;
+			Component bench = null;
+			var seen = new System.Collections.Generic.List<string>();
 			foreach (object o in (IEnumerable)inside.GetValue(null))
 			{
 				var c = o as Component;
@@ -70,15 +75,25 @@ internal static class BenchRevivePatch
 				{
 					continue;
 				}
-				var rb = c.GetComponentInParent<RestBench>(true) ?? c.GetComponentInChildren<RestBench>(true);
-				if (rb != null && rb.GetComponentInParent<HeroController>(true) == null)
+				seen.Add(c.name);
+				bool yes = isBench != null && (bool)isBench.Invoke(null, new object[] { c });
+				if (!yes)
 				{
-					bench = rb;
+					var rb = c.GetComponentInParent<RestBench>(true) ?? c.GetComponentInChildren<RestBench>(true);
+					yes = rb != null && rb.GetComponentInParent<HeroController>(true) == null;
+				}
+				if (yes)
+				{
+					bench = c;
 					break;
 				}
 			}
 			if (bench == null)
 			{
+				if (seen.Count > 0)
+				{
+					Plugin.Log.LogInfo($"[Bench revive] P2 pressed Up/Down with P1 down, inside [{string.Join(", ", seen)}]: none is a bench");
+				}
 				return;
 			}
 			cocoonRemove("P2 rested at a bench");
