@@ -55,7 +55,9 @@ internal static class SpaFix
 			return false;
 		}
 		string scene = GameManager.instance.GetSceneNameString();
-		if (scene != spaScene)
+		// Rescan on a scene change and also when a cached region was destroyed: going back to the menu and loading
+		// the save reloads the same scene name with new objects, and the old cache held only "null" (test 3).
+		if (scene != spaScene || Array.Exists(spas, r => r == null))
 		{
 			spaScene = scene;
 			// Test 2 logged nothing: no region had UseSpaAnims (or it isn't set the way we thought). A scene with a
@@ -109,7 +111,8 @@ internal static class SpaFix
 	private static void StopP1Heal()
 	{
 		string scene = GameManager.instance.GetSceneNameString();
-		if (scene != healScene)
+		// Same scene reloaded (menu -> load): the cached FSM was destroyed; "is null" is the plain reference test.
+		if (scene != healScene || (!(healFsm is null) && healFsm == null))
 		{
 			healScene = scene;
 			var region = GameObject.Find("Spa Region");
