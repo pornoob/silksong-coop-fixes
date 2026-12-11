@@ -115,6 +115,7 @@ public class Plugin : BaseUnityPlugin
 		Run("Float fix", FloatFix.Tick);
 		Run("Inventory fix", P2MapShortcutPatch.Tick);
 		Run("Map fix", MapFix.Tick);
+		Run("Spa fix", SpaFix.Tick);
 		if (Input.GetKeyDown(KeyCode.F5))
 		{
 			Config.Reload();
