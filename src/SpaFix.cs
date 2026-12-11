@@ -39,6 +39,13 @@ internal static class SpaFix
 		return ready;
 	}
 
+	private static string spaScene;
+	private static SurfaceWaterRegion[] spas = new SurfaceWaterRegion[0];
+	private static bool loggedMiss;
+
+	// Test 1 never logged: the OverlapBoxAll check missed the spa (trigger colliders aren't always hit by queries).
+	// Now: P2's water controller says she is in water, and her position is inside the bounds of a spa water region
+	// of this scene (cached per scene).
 	private static bool InSpa(HeroController h)
 	{
 		var water = h.GetComponent<HeroWaterController>();
@@ -46,19 +53,35 @@ internal static class SpaFix
 		{
 			return false;
 		}
-		Collider2D body = h.GetComponent<Collider2D>();
-		if (body == null)
+		string scene = GameManager.instance.GetSceneNameString();
+		if (scene != spaScene)
 		{
-			return false;
+			spaScene = scene;
+			spas = Array.FindAll(UnityEngine.Object.FindObjectsByType<SurfaceWaterRegion>(FindObjectsSortMode.None), r => r != null && r.UseSpaAnims);
+			loggedMiss = false;
+			if (spas.Length > 0)
+			{
+				Plugin.Log.LogInfo($"[Spa fix] {spas.Length} spa water region(s) in '{scene}'");
+			}
 		}
-		Bounds b = body.bounds;
-		foreach (Collider2D c in Physics2D.OverlapBoxAll(b.center, b.size + new Vector3(0.4f, 0.6f, 0f), 0f))
+		Vector3 p = h.transform.position;
+		foreach (var r in spas)
 		{
-			var r = c != null ? c.GetComponentInParent<SurfaceWaterRegion>() : null;
-			if (r != null && r.UseSpaAnims)
+			if (r == null)
+			{
+				continue;
+			}
+			Bounds b = r.Bounds;
+			b.Expand(new Vector3(1f, 3f, 0f));
+			if (p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y && p.y <= b.max.y)
 			{
 				return true;
 			}
+		}
+		if (spas.Length > 0 && !loggedMiss)
+		{
+			loggedMiss = true;
+			Plugin.Log.LogInfo($"[Spa fix] P2 in water at {p} but outside the spa bounds ({string.Join(", ", Array.ConvertAll(spas, r => r != null ? r.Bounds.ToString() : "null"))})");
 		}
 		return false;
 	}
