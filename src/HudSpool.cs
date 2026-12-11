@@ -37,6 +37,105 @@ internal static class HudSpool
 	private static readonly HashSet<Transform> ownSprite = new HashSet<Transform>();
 	private static string lastCrest;
 
+	// The bind orb ("Bind Orb/Orb" and its glow) shows whether there is silk to bind. Mirroring P1's emptied P2's
+	// orb whenever P1 spent silk. Snapshots of P1's orb pieces when settled ready / not ready; P2's copy shows the
+	// one matching P2's silk when it differs from P1's state (live mirror when they match, to keep the animation).
+	private sealed class Look
+	{
+		public bool Active, SrOn, MrOn;
+		public Vector3 Pos, Scale;
+		public Sprite Sprite;
+		public Color SrColor, TkColor;
+		public tk2dSpriteCollectionData Coll;
+		public int Id = -1;
+	}
+	private static readonly Dictionary<Transform, Look>[] orbLook = { new Dictionary<Transform, Look>(), new Dictionary<Transform, Look>() };
+	private static Transform p1Orb;
+	private static bool p1Ready, haveP1Ready;
+	private static float p1ReadySince;
+
+	private static bool UnderOrb(Transform t)
+	{
+		return p1Orb != null && t != null && (t == p1Orb || t.IsChildOf(p1Orb));
+	}
+
+	private static Look Capture(Transform o)
+	{
+		var l = new Look { Active = o.gameObject.activeSelf, Pos = o.localPosition, Scale = o.localScale };
+		var sr = o.GetComponent<SpriteRenderer>();
+		if (sr != null) { l.SrOn = sr.enabled; l.Sprite = sr.sprite; l.SrColor = sr.color; }
+		var tk = o.GetComponent<tk2dBaseSprite>();
+		if (tk != null) { l.Coll = tk.Collection; l.Id = tk.spriteId; l.TkColor = tk.color; }
+		var mr = o.GetComponent<MeshRenderer>();
+		if (mr != null) { l.MrOn = mr.enabled; }
+		return l;
+	}
+
+	private static void Apply(Transform c, Look l)
+	{
+		if (c.gameObject.activeSelf != l.Active) c.gameObject.SetActive(l.Active);
+		if (!ownPosition.Contains(c)) { c.localPosition = l.Pos; c.localScale = l.Scale; }
+		var sr = c.GetComponent<SpriteRenderer>();
+		if (sr != null) { sr.enabled = l.SrOn; sr.sprite = l.Sprite; sr.color = l.SrColor; }
+		var tk = c.GetComponent<tk2dBaseSprite>();
+		if (tk != null && l.Coll != null)
+		{
+			if (tk.Collection != l.Coll || tk.spriteId != l.Id) tk.SetSprite(l.Coll, l.Id);
+			if (tk.color != l.TkColor) tk.color = l.TkColor;
+		}
+		var mr = c.GetComponent<MeshRenderer>();
+		if (mr != null) { mr.enabled = l.MrOn; }
+	}
+
+	private static bool loggedOrb;
+
+	// Returns which snapshot P2's orb must use, or -1 for the live mirror.
+	private static int OrbMode()
+	{
+		var pd = PlayerData.instance;
+		if (p1Orb == null && p1Spool != null)
+		{
+			p1Orb = p1Spool.Find("Bind Orb/Orb");
+		}
+		if (pd == null || p1Orb == null || p2Silk == null)
+		{
+			return -1;
+		}
+		float cost = SilkSpool.BindCost;
+		bool ready = pd.silk >= cost;
+		if (!haveP1Ready || ready != p1Ready)
+		{
+			haveP1Ready = true;
+			p1Ready = ready;
+			p1ReadySince = Time.unscaledTime;
+		}
+		bool settled = Time.unscaledTime - p1ReadySince >= 1.5f;
+		if (settled)
+		{
+			var dict = orbLook[ready ? 1 : 0];
+			foreach (var (o, _) in pairs)
+			{
+				if (o != null && UnderOrb(o)) dict[o] = Capture(o);
+			}
+		}
+		bool p2Ready = p2Silk() >= cost;
+		if (settled && p2Ready == ready)
+		{
+			return -1;
+		}
+		int want = p2Ready ? 1 : 0;
+		if (orbLook[want].Count == 0)
+		{
+			return -1; // not seen P1 in that state yet
+		}
+		if (!loggedOrb)
+		{
+			loggedOrb = true;
+			Plugin.Log.LogInfo($"[HUD spool] P2's bind orb follows P2's silk ({(p2Ready ? "ready" : "not ready")}, P1 {(ready ? "ready" : "not ready")}; logged once)");
+		}
+		return want;
+	}
+
 	private static Func<int> p2Silk, p2SilkMax;
 	private static PropertyInfo hudTools;
 
@@ -737,12 +836,18 @@ internal static class HudSpool
 
 	private static void Sync()
 	{
+		int orbMode = OrbMode();
 		for (int i = pairs.Count - 1; i >= 0; i--)
 		{
 			(Transform o, Transform c) = pairs[i];
 			if (o == null || c == null)
 			{
 				pairs.RemoveAt(i);
+				continue;
+			}
+			if (orbMode >= 0 && UnderOrb(o) && orbLook[orbMode].TryGetValue(o, out Look look))
+			{
+				Apply(c, look);
 				continue;
 			}
 			if (InSlot(c))
