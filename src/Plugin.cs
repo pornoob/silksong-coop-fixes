@@ -113,6 +113,7 @@ public class Plugin : BaseUnityPlugin
 		Run("Hit", HitFixPatch.TickFree);
 		Run("Bell ride", BellRider.Tick);
 		Run("Float fix", FloatFix.Tick);
+		Run("Inventory fix", P2MapShortcutPatch.Tick);
 		Run("Map fix", MapFix.Tick);
 		if (Input.GetKeyDown(KeyCode.F5))
 		{

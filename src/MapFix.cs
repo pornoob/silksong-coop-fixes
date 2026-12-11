@@ -13,6 +13,21 @@ internal static class MapFix
 {
 	private static readonly Dictionary<HeroController, float> busySince = new Dictionary<HeroController, float>();
 	private static bool dumped;
+	internal static readonly System.Func<HeroController> P1 = MakeP1();
+
+	private static System.Func<HeroController> MakeP1()
+	{
+		try
+		{
+			return HarmonyLib.AccessTools.MethodDelegate<System.Func<HeroController>>(HarmonyLib.AccessTools.PropertyGetter(HarmonyLib.AccessTools.TypeByName("SilksongCoop.PlayerContext"), "P1"));
+		}
+		catch
+		{
+			return null;
+		}
+	}
+
+	private static float nextBlockerLog;
 	private static float nextSkipLog;
 	private static readonly Dictionary<HeroController, string> lastState = new Dictionary<HeroController, string>();
 
@@ -24,10 +39,19 @@ internal static class MapFix
 			busySince.Clear();
 			return;
 		}
-		// No global gate on pause/timeScale/GameState: test 2 never logged anything, so something there kept it
-		// off while P2 sat in 'Close Map'. Closing states are reset by unscaled time whatever the game state is.
 		HeroController p1 = HeroController.UnsafeInstance;
 		HeroController p2 = FloatFix.P2Hero != null ? FloatFix.P2Hero() : null;
+		// Inventory closed but P2 still holds its input blocker (opened from P2 context): take it off.
+		object blocker = InventoryBlockerOwnerPatch.Blocker;
+		if (p2 != null && p2 != p1 && blocker != null && PlayerData.instance != null && !PlayerData.instance.isInventoryOpen && p2.IsInputBlocked())
+		{
+			p2.RemoveInputBlocker(blocker);
+			if (Time.unscaledTime >= nextBlockerLog)
+			{
+				nextBlockerLog = Time.unscaledTime + 5f;
+				Plugin.Log.LogInfo($"[Map fix] P2 had the inventory input blocker with the inventory closed; removed (still blocked: {p2.IsInputBlocked()})");
+			}
+		}
 		Check(p1, "P1", InputHandler.Instance != null ? InputHandler.Instance.inputActions : null);
 		InputHandler p2in = FloatFix.P2Input != null ? FloatFix.P2Input() : null;
 		Check(p2, "P2", p2in != null ? p2in.inputActions : null);
@@ -83,7 +107,10 @@ internal static class MapFix
 		var gm = GameManager.instance;
 		bool frozen = gm.GameState != GlobalEnums.GameState.PLAYING || Time.timeScale <= Mathf.Epsilon || gm.isPaused;
 		// While the quick map shows, the held button or a paused game (big map open) are legit waits.
-		bool holding = showing && (frozen || (actions != null && (actions.QuickMap.IsPressed || actions.OpenInventoryMap.IsPressed)));
+		bool invOpen = PlayerData.instance != null && PlayerData.instance.isInventoryOpen;
+		// 'Close Map' waits for the "Map Away" animation, which doesn't advance while the big map is open
+		// (timeScale 0): a legit wait for any state, not a hang.
+		bool holding = frozen || invOpen || (showing && actions != null && (actions.QuickMap.IsPressed || actions.OpenInventoryMap.IsPressed));
 		if (st != lastState.GetValueOrDefault(h))
 		{
 			lastState[h] = st;
@@ -95,7 +122,7 @@ internal static class MapFix
 		}
 		if (!resting && (holding || h.cState.dead) && Time.unscaledTime >= nextSkipLog)
 		{
-			nextSkipLog = Time.unscaledTime + 5f;
+			nextSkipLog = Time.unscaledTime + 10f;
 			Plugin.Log.LogInfo($"[Map fix] {who} in '{st}', waiting: holding {holding}, dead {h.cState.dead}, transitioning {h.cState.transitioning}, paused {GameManager.instance.isPaused}");
 		}
 		if (resting || holding || h.cState.dead)
@@ -108,13 +135,13 @@ internal static class MapFix
 			busySince[h] = Time.unscaledTime;
 			return;
 		}
-		if (Time.unscaledTime - since < 1.5f)
+		if (Time.unscaledTime - since < 3f)
 		{
 			return;
 		}
 		busySince.Remove(h);
 		var inv = GameManager.instance.inventoryFSM;
-		Plugin.Log.LogInfo($"[Map fix] {who}'s 'Map Control' stuck in '{st}' for 1.5s (relinquished {h.controlReqlinquished}, input {h.acceptingInput}, "
+		Plugin.Log.LogInfo($"[Map fix] {who}'s 'Map Control' stuck in '{st}' for 3s with the game running (relinquished {h.controlReqlinquished}, input {h.acceptingInput}, "
 			+ $"isInventoryOpen {PlayerData.instance?.isInventoryOpen}, inventory FSM '{(inv != null ? inv.ActiveStateName : "?")}'); back to '{start}' and control given back");
 		bool p2 = who == "P2" && FloatFix.EnterP2 != null;
 		if (p2) FloatFix.EnterP2();
