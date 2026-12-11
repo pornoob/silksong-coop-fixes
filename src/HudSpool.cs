@@ -44,15 +44,22 @@ internal static class HudSpool
 	{
 		public bool Active, SrOn, MrOn;
 		public Vector3 Pos, Scale;
-		public Sprite Sprite;
+		public Sprite Sprite; // null when loaded from disk: the copy keeps its own sprite
 		public Color SrColor, TkColor;
-		public tk2dSpriteCollectionData Coll;
+		public tk2dSpriteCollectionData Coll; // null when loaded from disk: the copy's own collection
 		public int Id = -1;
 	}
-	private static readonly Dictionary<Transform, Look>[] orbLook = { new Dictionary<Transform, Look>(), new Dictionary<Transform, Look>() };
+	// Keyed by the piece's path under "Bind Orb" ("Orb", "Burst Anim"...): survives HUD rebuilds, and is saved to
+	// disk so P2's orb is right from the start of a session, before P1 has been in that state (test of 01:40:
+	// P1 never reached the bind cost while P2 filled up, so there was no "ready" look and P2 mirrored P1's dark orb).
+	private static readonly Dictionary<string, Look>[] orbLook = { new Dictionary<string, Look>(), new Dictionary<string, Look>() };
+	private static readonly bool[] orbSaved = new bool[2];
+	private static bool orbLoaded;
 	private static Transform p1Orb;
 	private static bool p1Ready, haveP1Ready;
 	private static float p1ReadySince;
+
+	private static string OrbFile => System.IO.Path.Combine(BepInEx.Paths.ConfigPath, "SilksongCoopFixes.bindorb.txt");
 
 	private static bool UnderOrb(Transform t)
 	{
@@ -60,6 +67,17 @@ internal static class HudSpool
 		if (t == p1Orb || t.IsChildOf(p1Orb)) return true;
 		// The ready burst/flash siblings: P2 must not flash when only P1 reaches the bind cost.
 		return t.parent == p1Orb.parent && (t.name == "Burst Anim" || t.name == "White Flash");
+	}
+
+	private static string OrbPath(Transform t)
+	{
+		Transform top = p1Orb != null ? p1Orb.parent : null;
+		string path = t.name;
+		for (Transform x = t.parent; x != null && x != top; x = x.parent)
+		{
+			path = x.name + "/" + path;
+		}
+		return path;
 	}
 
 	private static Look Capture(Transform o)
@@ -79,15 +97,83 @@ internal static class HudSpool
 		if (c.gameObject.activeSelf != l.Active) c.gameObject.SetActive(l.Active);
 		if (!ownPosition.Contains(c)) { c.localPosition = l.Pos; c.localScale = l.Scale; }
 		var sr = c.GetComponent<SpriteRenderer>();
-		if (sr != null) { sr.enabled = l.SrOn; sr.sprite = l.Sprite; sr.color = l.SrColor; }
+		if (sr != null) { sr.enabled = l.SrOn; if (l.Sprite != null) sr.sprite = l.Sprite; sr.color = l.SrColor; }
 		var tk = c.GetComponent<tk2dBaseSprite>();
-		if (tk != null && l.Coll != null)
+		if (tk != null && l.Id >= 0)
 		{
-			if (tk.Collection != l.Coll || tk.spriteId != l.Id) tk.SetSprite(l.Coll, l.Id);
+			var coll = l.Coll != null ? l.Coll : tk.Collection;
+			if (coll != null && (tk.Collection != coll || tk.spriteId != l.Id)) tk.SetSprite(coll, l.Id);
 			if (tk.color != l.TkColor) tk.color = l.TkColor;
 		}
 		var mr = c.GetComponent<MeshRenderer>();
 		if (mr != null) { mr.enabled = l.MrOn; }
+	}
+
+	private static string F(float v) => v.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+	private static float P(string v) => float.Parse(v, System.Globalization.CultureInfo.InvariantCulture);
+	private static string V(Vector3 v) => F(v.x) + "," + F(v.y) + "," + F(v.z);
+	private static string C(Color c) => F(c.r) + "," + F(c.g) + "," + F(c.b) + "," + F(c.a);
+	private static Vector3 PV(string v) { var a = v.Split(','); return new Vector3(P(a[0]), P(a[1]), P(a[2])); }
+	private static Color PC(string v) { var a = v.Split(','); return new Color(P(a[0]), P(a[1]), P(a[2]), P(a[3])); }
+
+	private static void SaveOrb()
+	{
+		try
+		{
+			var lines = new List<string>();
+			for (int st = 0; st < 2; st++)
+			{
+				foreach (var kv in orbLook[st])
+				{
+					Look l = kv.Value;
+					lines.Add(string.Join("\t", st.ToString(), kv.Key, l.Active ? "1" : "0", l.SrOn ? "1" : "0", l.MrOn ? "1" : "0",
+						l.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), C(l.TkColor), C(l.SrColor), V(l.Pos), V(l.Scale)));
+				}
+			}
+			System.IO.File.WriteAllLines(OrbFile, lines);
+		}
+		catch (Exception e)
+		{
+			Plugin.Log.LogWarning("[HUD spool] could not save the bind orb looks: " + e.Message);
+		}
+	}
+
+	private static void LoadOrb()
+	{
+		orbLoaded = true;
+		try
+		{
+			if (!System.IO.File.Exists(OrbFile))
+			{
+				return;
+			}
+			int n = 0;
+			foreach (string line in System.IO.File.ReadAllLines(OrbFile))
+			{
+				var f = line.Split('\t');
+				if (f.Length != 10)
+				{
+					continue;
+				}
+				int st = int.Parse(f[0], System.Globalization.CultureInfo.InvariantCulture);
+				if (st < 0 || st > 1 || orbLook[st].ContainsKey(f[1]))
+				{
+					continue;
+				}
+				orbLook[st][f[1]] = new Look
+				{
+					Active = f[2] == "1", SrOn = f[3] == "1", MrOn = f[4] == "1",
+					Id = int.Parse(f[5], System.Globalization.CultureInfo.InvariantCulture),
+					TkColor = PC(f[6]), SrColor = PC(f[7]), Pos = PV(f[8]), Scale = PV(f[9]),
+				};
+				n++;
+			}
+			Plugin.Log.LogInfo($"[HUD spool] bind orb looks loaded from disk: {n} piece(s) (ready {orbLook[1].Count}, not ready {orbLook[0].Count})");
+		}
+		catch (Exception e)
+		{
+			Plugin.Log.LogWarning("[HUD spool] could not load the bind orb looks: " + e.Message);
+		}
 	}
 
 	private static bool loggedOrb;
@@ -104,6 +190,10 @@ internal static class HudSpool
 		{
 			return -1;
 		}
+		if (!orbLoaded)
+		{
+			LoadOrb();
+		}
 		float cost = SilkSpool.BindCost;
 		bool ready = pd.silk >= cost;
 		if (!haveP1Ready || ready != p1Ready)
@@ -115,10 +205,17 @@ internal static class HudSpool
 		bool settled = Time.unscaledTime - p1ReadySince >= 1.5f && p1Orb.gameObject.activeInHierarchy;
 		if (settled)
 		{
-			var dict = orbLook[ready ? 1 : 0];
+			int st = ready ? 1 : 0;
+			var dict = orbLook[st];
 			foreach (var (o, _) in pairs)
 			{
-				if (o != null && UnderOrb(o)) dict[o] = Capture(o);
+				if (o != null && UnderOrb(o)) dict[OrbPath(o)] = Capture(o);
+			}
+			if (!orbSaved[st] && dict.Count > 0)
+			{
+				orbSaved[st] = true;
+				SaveOrb();
+				Plugin.Log.LogInfo($"[HUD spool] bind orb '{(ready ? "ready" : "not ready")}' look captured from P1 and saved ({dict.Count} piece(s))");
 			}
 		}
 		bool p2Ready = p2Silk() >= cost;
@@ -129,7 +226,7 @@ internal static class HudSpool
 		int want = p2Ready ? 1 : 0;
 		if (orbLook[want].Count == 0)
 		{
-			return -1; // not seen P1 in that state yet
+			return -1; // never seen P1 in that state (not even in an earlier session)
 		}
 		if (!loggedOrb)
 		{
@@ -514,9 +611,7 @@ internal static class HudSpool
 		toolIcons.Clear();
 		toolSlots.Clear();
 		pairs.Clear();
-		orbLook[0].Clear();
-		orbLook[1].Clear();
-		p1Orb = null;
+		p1Orb = null; // looks are keyed by path, they stay valid across rebuilds
 		haveP1Ready = false;
 		ownPosition.Clear();
 		ownSprite.Clear();
@@ -853,7 +948,7 @@ internal static class HudSpool
 				pairs.RemoveAt(i);
 				continue;
 			}
-			if (orbMode >= 0 && UnderOrb(o) && orbLook[orbMode].TryGetValue(o, out Look look))
+			if (orbMode >= 0 && UnderOrb(o) && orbLook[orbMode].TryGetValue(OrbPath(o), out Look look))
 			{
 				Apply(c, look);
 				continue;
