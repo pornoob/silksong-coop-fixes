@@ -58,12 +58,13 @@ internal static class SpaFix
 		if (scene != spaScene)
 		{
 			spaScene = scene;
-			spas = Array.FindAll(UnityEngine.Object.FindObjectsByType<SurfaceWaterRegion>(FindObjectsSortMode.None), r => r != null && r.UseSpaAnims);
+			// Test 2 logged nothing: no region had UseSpaAnims (or it isn't set the way we thought). A scene with a
+			// "Spa Region" object (the heal FSM's trigger) or "Spa" in its name counts all its water as spa water.
+			var all = UnityEngine.Object.FindObjectsByType<SurfaceWaterRegion>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+			bool spaScene = GameObject.Find("Spa Region") != null || scene.IndexOf("Spa", StringComparison.OrdinalIgnoreCase) >= 0;
+			spas = Array.FindAll(all, r => r != null && (r.UseSpaAnims || spaScene));
 			loggedMiss = false;
-			if (spas.Length > 0)
-			{
-				Plugin.Log.LogInfo($"[Spa fix] {spas.Length} spa water region(s) in '{scene}'");
-			}
+			Plugin.Log.LogInfo($"[Spa fix] '{scene}': {all.Length} water region(s), spa scene {spaScene}, {spas.Length} counted as spa ({string.Join(", ", Array.ConvertAll(all, r => r != null ? r.name + (r.UseSpaAnims ? " [spa anims]" : "") : "null"))})");
 		}
 		Vector3 p = h.transform.position;
 		foreach (var r in spas)
