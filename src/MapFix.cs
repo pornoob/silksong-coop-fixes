@@ -110,7 +110,9 @@ internal static class MapFix
 		bool invOpen = PlayerData.instance != null && PlayerData.instance.isInventoryOpen;
 		// 'Close Map' waits for the "Map Away" animation, which doesn't advance while the big map is open
 		// (timeScale 0): a legit wait for any state, not a hang.
-		bool holding = frozen || invOpen || (showing && actions != null && (actions.QuickMap.IsPressed || actions.OpenInventoryMap.IsPressed));
+		// Never reset the states that show the quick map (Open Map, Map Idle, walking with it): P2's button can't be
+		// read reliably from here, and resetting them skipped 'Close Map' so the simple map stayed open on screen.
+		bool holding = frozen || invOpen || showing;
 		if (st != lastState.GetValueOrDefault(h))
 		{
 			lastState[h] = st;
