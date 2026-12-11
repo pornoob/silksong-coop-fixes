@@ -258,7 +258,7 @@ internal static class SpaTriggerP2Patch
 			return true;
 		}
 		HeroController p2 = FloatFix.P2Hero != null ? FloatFix.P2Hero() : null;
-		if (p2 == null || other.GetComponentInParent<HeroController>() != p2)
+		if (p2 == null || !other.transform.IsChildOf(p2.transform)) // works for inactive objects too (P2 parked in the water)
 		{
 			return true;
 		}
