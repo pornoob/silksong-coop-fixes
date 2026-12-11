@@ -16,6 +16,7 @@ internal static class SpaFix
 	private static bool ready, failed;
 	private static float next;
 	private static bool logged;
+	private static float lastInSpa = -10f;
 
 	private static bool Init()
 	{
@@ -99,6 +100,9 @@ internal static class SpaFix
 		{
 			return;
 		}
+		// First silk of each soak plays the hero silk effect on P2 (the spa's own burst goes to P1's hero).
+		bool effect = Time.unscaledTime - lastInSpa > 2f;
+		lastInSpa = Time.unscaledTime;
 		next = Time.unscaledTime + 0.5f;
 		int hp = p2Health(), silk = p2Silk();
 		int maxHp = Mathf.Max(1, pd.CurrentMaxHealth), maxSilk = pd.CurrentSilkMax;
@@ -111,7 +115,7 @@ internal static class SpaFix
 			FloatFix.EnterP2();
 			try
 			{
-				p2.AddSilk(1, false);
+				p2.AddSilk(1, effect);
 			}
 			finally
 			{
