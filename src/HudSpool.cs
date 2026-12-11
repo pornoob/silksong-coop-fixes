@@ -48,6 +48,7 @@ internal static class HudSpool
 		public Color SrColor, TkColor;
 		public tk2dSpriteCollectionData Coll; // null when loaded from disk: the copy's own collection
 		public int Id = -1;
+		public string CollName, SprName; // resolved by name when loaded from disk (ids can change with a game update)
 	}
 	// Keyed by the piece's path under "Bind Orb" ("Orb", "Burst Anim"...): survives HUD rebuilds, and is saved to
 	// disk so P2's orb is right from the start of a session, before P1 has been in that state (test of 01:40:
@@ -86,13 +87,19 @@ internal static class HudSpool
 		var sr = o.GetComponent<SpriteRenderer>();
 		if (sr != null) { l.SrOn = sr.enabled; l.Sprite = sr.sprite; l.SrColor = sr.color; }
 		var tk = o.GetComponent<tk2dBaseSprite>();
-		if (tk != null) { l.Coll = tk.Collection; l.Id = tk.spriteId; l.TkColor = tk.color; }
+		if (tk != null)
+		{
+			l.Coll = tk.Collection; l.Id = tk.spriteId; l.TkColor = tk.color;
+			l.CollName = l.Coll != null ? l.Coll.name : "";
+			l.SprName = tk.CurrentSprite != null ? tk.CurrentSprite.name : "";
+		}
 		var mr = o.GetComponent<MeshRenderer>();
 		if (mr != null) { l.MrOn = mr.enabled; }
 		return l;
 	}
 
-	private static void Apply(Transform c, Look l)
+	// false: a look loaded from disk whose sprite can't be resolved any more.
+	private static bool Apply(Transform c, Look l)
 	{
 		if (c.gameObject.activeSelf != l.Active) c.gameObject.SetActive(l.Active);
 		if (!ownPosition.Contains(c)) { c.localPosition = l.Pos; c.localScale = l.Scale; }
@@ -101,12 +108,27 @@ internal static class HudSpool
 		var tk = c.GetComponent<tk2dBaseSprite>();
 		if (tk != null && l.Id >= 0)
 		{
-			var coll = l.Coll != null ? l.Coll : tk.Collection;
-			if (coll != null && (tk.Collection != coll || tk.spriteId != l.Id)) tk.SetSprite(coll, l.Id);
+			if (l.Coll == null) // loaded from disk: resolve once, by name
+			{
+				var coll = tk.Collection;
+				if (coll == null || (!string.IsNullOrEmpty(l.CollName) && coll.name != l.CollName))
+				{
+					coll = Resources.FindObjectsOfTypeAll<tk2dSpriteCollectionData>().FirstOrDefault(d => d.name == l.CollName);
+				}
+				int id = coll != null && !string.IsNullOrEmpty(l.SprName) ? coll.GetSpriteIdByName(l.SprName, -1) : -1;
+				if (id < 0)
+				{
+					return false;
+				}
+				l.Coll = coll;
+				l.Id = id;
+			}
+			if (tk.Collection != l.Coll || tk.spriteId != l.Id) tk.SetSprite(l.Coll, l.Id);
 			if (tk.color != l.TkColor) tk.color = l.TkColor;
 		}
 		var mr = c.GetComponent<MeshRenderer>();
 		if (mr != null) { mr.enabled = l.MrOn; }
+		return true;
 	}
 
 	private static string F(float v) => v.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
@@ -127,7 +149,7 @@ internal static class HudSpool
 				{
 					Look l = kv.Value;
 					lines.Add(string.Join("\t", st.ToString(), kv.Key, l.Active ? "1" : "0", l.SrOn ? "1" : "0", l.MrOn ? "1" : "0",
-						l.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), C(l.TkColor), C(l.SrColor), V(l.Pos), V(l.Scale)));
+						l.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), C(l.TkColor), C(l.SrColor), V(l.Pos), V(l.Scale), l.CollName ?? "", l.SprName ?? ""));
 				}
 			}
 			System.IO.File.WriteAllLines(OrbFile, lines);
@@ -151,7 +173,7 @@ internal static class HudSpool
 			foreach (string line in System.IO.File.ReadAllLines(OrbFile))
 			{
 				var f = line.Split('\t');
-				if (f.Length != 10)
+				if (f.Length != 12)
 				{
 					continue;
 				}
@@ -164,7 +186,7 @@ internal static class HudSpool
 				{
 					Active = f[2] == "1", SrOn = f[3] == "1", MrOn = f[4] == "1",
 					Id = int.Parse(f[5], System.Globalization.CultureInfo.InvariantCulture),
-					TkColor = PC(f[6]), SrColor = PC(f[7]), Pos = PV(f[8]), Scale = PV(f[9]),
+					TkColor = PC(f[6]), SrColor = PC(f[7]), Pos = PV(f[8]), Scale = PV(f[9]), CollName = f[10], SprName = f[11],
 				};
 				n++;
 			}
@@ -219,10 +241,6 @@ internal static class HudSpool
 			}
 		}
 		bool p2Ready = p2Silk() >= cost;
-		if (settled && p2Ready == ready)
-		{
-			return -1;
-		}
 		int want = p2Ready ? 1 : 0;
 		if (orbLook[want].Count == 0)
 		{
@@ -950,7 +968,11 @@ internal static class HudSpool
 			}
 			if (orbMode >= 0 && UnderOrb(o) && orbLook[orbMode].TryGetValue(OrbPath(o), out Look look))
 			{
-				Apply(c, look);
+				if (!Apply(c, look))
+				{
+					Plugin.Log.LogInfo($"[HUD spool] saved bind orb look '{OrbPath(o)}' can't be resolved (sprite '{look.SprName}' in '{look.CollName}'); live mirror until P1 shows it again");
+					orbLook[orbMode].Clear();
+				}
 				continue;
 			}
 			if (InSlot(c))
