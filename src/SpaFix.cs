@@ -94,6 +94,18 @@ internal static class SpaFix
 
 	// With only P2 in the water (P1 on the wooden platform), the game's "Heal HP" FSM on "Spa Region" still healed
 	// P1 and played its burst on P1: the mod counted P1 as inside. If P1 isn't really in the water, stop it.
+	// The spa heal FSM acts on P1 ("Hero") while P1 is out of the water: true when it must be blocked.
+	internal static bool BlockForP1(HutongGames.PlayMaker.Fsm fsm)
+	{
+		if (fsm == null || fsm.Name != "Heal HP" || fsm.GameObject == null || fsm.GameObject.name != "Spa Region")
+		{
+			return false;
+		}
+		HeroController p1 = HeroController.UnsafeInstance;
+		var water = p1 != null ? p1.GetComponent<HeroWaterController>() : null;
+		return water == null || !water.IsInWater;
+	}
+
 	private static void StopP1Heal()
 	{
 		string scene = GameManager.instance.GetSceneNameString();
@@ -130,11 +142,15 @@ internal static class SpaFix
 	{
 		var gm = GameManager.instance;
 		var pd = PlayerData.instance;
-		if (gm == null || pd == null || gm.GameState != GlobalEnums.GameState.PLAYING || Time.timeScale <= Mathf.Epsilon || Time.unscaledTime < next)
+		if (gm == null || pd == null || gm.GameState != GlobalEnums.GameState.PLAYING || Time.timeScale <= Mathf.Epsilon)
 		{
 			return;
 		}
-		StopP1Heal();
+		StopP1Heal(); // every frame, not every 0.6 s: test 1 let P1 get a silk before it ran
+		if (Time.unscaledTime < next)
+		{
+			return;
+		}
 		HeroController p2 = FloatFix.P2Hero != null ? FloatFix.P2Hero() : null;
 		if (p2 == null || !p2.gameObject.activeInHierarchy || p2.cState.dead || !Init() || !InSpa(p2))
 		{
@@ -172,5 +188,36 @@ internal static class SpaFix
 			logged = true;
 			Plugin.Log.LogInfo($"[Spa fix] P2 in the spa: health {hp}->{p2Health()}/{maxHp}, silk {silk}->{p2Silk()}/{maxSilk} (logged once)");
 		}
+	}
+}
+
+// The heal can run several states in one frame (Heal Start -> Heal HP? -> Heal Silk?), before any watchdog sees it:
+// block its health/silk/flash/particle actions at the source while P1 is out of the water.
+[HarmonyPatch]
+internal static class SpaHealBlockPatch
+{
+	private static System.Collections.Generic.IEnumerable<System.Reflection.MethodBase> TargetMethods()
+	{
+		yield return AccessTools.Method(typeof(HutongGames.PlayMaker.Actions.AddSilk), "OnEnter");
+		yield return AccessTools.Method(typeof(HutongGames.PlayMaker.Actions.CallMethodProper), "OnEnter");
+		yield return AccessTools.Method(typeof(HutongGames.PlayMaker.Actions.DoSpriteFlash), "OnEnter");
+		yield return AccessTools.Method(typeof(HutongGames.PlayMaker.Actions.PlayParticleEmitter), "OnEnter");
+	}
+
+	private static float nextLog;
+
+	private static bool Prefix(HutongGames.PlayMaker.FsmStateAction __instance)
+	{
+		if (!SpaFix.BlockForP1(__instance.Fsm))
+		{
+			return true;
+		}
+		if (Time.unscaledTime >= nextLog)
+		{
+			nextLog = Time.unscaledTime + 5f;
+			Plugin.Log.LogInfo($"[Spa fix] blocked '{__instance.GetType().Name}' of the spa heal (state '{__instance.State?.Name}'): P1 is not in the water");
+		}
+		__instance.Finish();
+		return false;
 	}
 }
