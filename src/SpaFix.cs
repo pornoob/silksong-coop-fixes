@@ -104,7 +104,7 @@ internal static class SpaFix
 		// First silk of each soak plays the hero silk effect on P2 (the spa's own burst goes to P1's hero).
 		bool effect = Time.unscaledTime - lastInSpa > 2f;
 		lastInSpa = Time.unscaledTime;
-		next = Time.unscaledTime + 0.5f;
+		next = Time.unscaledTime + 0.6f;
 		int hp = p2Health(), silk = p2Silk();
 		int maxHp = Mathf.Max(1, pd.CurrentMaxHealth), maxSilk = pd.CurrentSilkMax;
 		if (hp < maxHp)
@@ -122,6 +122,11 @@ internal static class SpaFix
 			{
 				FloatFix.ExitP2();
 			}
+		}
+		// The spa's flash (flashSoulGet) on P2 whenever she gets something, like the game does for P1.
+		if (hp < maxHp || silk < maxSilk)
+		{
+			p2.GetComponent<SpriteFlash>()?.flashSoulGet();
 		}
 		if (!logged && (hp < maxHp || silk < maxSilk))
 		{
