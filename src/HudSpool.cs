@@ -56,7 +56,10 @@ internal static class HudSpool
 
 	private static bool UnderOrb(Transform t)
 	{
-		return p1Orb != null && t != null && (t == p1Orb || t.IsChildOf(p1Orb));
+		if (p1Orb == null || t == null) return false;
+		if (t == p1Orb || t.IsChildOf(p1Orb)) return true;
+		// The ready burst/flash siblings: P2 must not flash when only P1 reaches the bind cost.
+		return t.parent == p1Orb.parent && (t.name == "Burst Anim" || t.name == "White Flash");
 	}
 
 	private static Look Capture(Transform o)
@@ -109,7 +112,7 @@ internal static class HudSpool
 			p1Ready = ready;
 			p1ReadySince = Time.unscaledTime;
 		}
-		bool settled = Time.unscaledTime - p1ReadySince >= 1.5f;
+		bool settled = Time.unscaledTime - p1ReadySince >= 1.5f && p1Orb.gameObject.activeInHierarchy;
 		if (settled)
 		{
 			var dict = orbLook[ready ? 1 : 0];
@@ -511,6 +514,10 @@ internal static class HudSpool
 		toolIcons.Clear();
 		toolSlots.Clear();
 		pairs.Clear();
+		orbLook[0].Clear();
+		orbLook[1].Clear();
+		p1Orb = null;
+		haveP1Ready = false;
 		ownPosition.Clear();
 		ownSprite.Clear();
 		lastMax = -1;
@@ -529,6 +536,7 @@ internal static class HudSpool
 			root.SetActive(false);
 		}
 		Active = false;
+		haveP1Ready = false; // count the 1.5 s again when the HUD comes back (its appear animation isn't a settled look)
 	}
 
 	private static bool Update(Vector3 delta, string crestId, BindOrbHudFrame p1Frame)
