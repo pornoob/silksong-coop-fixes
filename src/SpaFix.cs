@@ -88,6 +88,44 @@ internal static class SpaFix
 		return false;
 	}
 
+	private static PlayMakerFSM healFsm;
+	private static string healScene;
+	private static float nextStopLog;
+
+	// With only P2 in the water (P1 on the wooden platform), the game's "Heal HP" FSM on "Spa Region" still healed
+	// P1 and played its burst on P1: the mod counted P1 as inside. If P1 isn't really in the water, stop it.
+	private static void StopP1Heal()
+	{
+		string scene = GameManager.instance.GetSceneNameString();
+		if (scene != healScene)
+		{
+			healScene = scene;
+			var region = GameObject.Find("Spa Region");
+			healFsm = region != null ? PlayMakerFSM.FindFsmOnGameObject(region, "Heal HP") : null;
+		}
+		HeroController p1 = HeroController.UnsafeInstance;
+		if (healFsm == null || p1 == null)
+		{
+			return;
+		}
+		string st = healFsm.ActiveStateName;
+		if (string.IsNullOrEmpty(st) || st == "Idle")
+		{
+			return;
+		}
+		var water = p1.GetComponent<HeroWaterController>();
+		if (water != null && water.IsInWater)
+		{
+			return;
+		}
+		healFsm.SendEvent("STOP HEAL");
+		if (Time.unscaledTime >= nextStopLog)
+		{
+			nextStopLog = Time.unscaledTime + 5f;
+			Plugin.Log.LogInfo($"[Spa fix] spa heal running for P1 (state '{st}') but P1 is not in the water: STOP HEAL (now '{healFsm.ActiveStateName}')");
+		}
+	}
+
 	public static void Tick()
 	{
 		var gm = GameManager.instance;
@@ -96,6 +134,7 @@ internal static class SpaFix
 		{
 			return;
 		}
+		StopP1Heal();
 		HeroController p2 = FloatFix.P2Hero != null ? FloatFix.P2Hero() : null;
 		if (p2 == null || !p2.gameObject.activeInHierarchy || p2.cState.dead || !Init() || !InSpa(p2))
 		{
