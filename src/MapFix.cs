@@ -83,7 +83,7 @@ internal static class MapFix
 		{
 			sb.Append($"\n  state '{s.Name}': actions [{string.Join(", ", s.Actions.Select(a => a != null ? a.GetType().Name : "null"))}] transitions [{string.Join(", ", s.Transitions.Select(t => t.EventName + "->" + t.ToState))}]");
 		}
-		Plugin.Log.LogInfo(sb.ToString());
+		Plugin.Log.LogDebug(sb.ToString());
 	}
 
 	private static void Check(HeroController h, string who, HeroActions actions)
@@ -116,7 +116,7 @@ internal static class MapFix
 		if (st != lastState.GetValueOrDefault(h))
 		{
 			lastState[h] = st;
-			Plugin.Log.LogInfo($"[Map fix] {who} 'Map Control' -> '{st}' (game {gm.GameState}, timeScale {Time.timeScale}, paused {gm.isPaused}, transitioning {h.cState.transitioning}, dead {h.cState.dead})");
+			Plugin.Log.LogDebug($"[Map fix] {who} 'Map Control' -> '{st}' (game {gm.GameState}, timeScale {Time.timeScale}, paused {gm.isPaused}, transitioning {h.cState.transitioning}, dead {h.cState.dead})");
 		}
 		if (!resting)
 		{
@@ -125,7 +125,7 @@ internal static class MapFix
 		if (!resting && (holding || h.cState.dead) && Time.unscaledTime >= nextSkipLog)
 		{
 			nextSkipLog = Time.unscaledTime + 10f;
-			Plugin.Log.LogInfo($"[Map fix] {who} in '{st}', waiting: holding {holding}, dead {h.cState.dead}, transitioning {h.cState.transitioning}, paused {GameManager.instance.isPaused}");
+			Plugin.Log.LogDebug($"[Map fix] {who} in '{st}', waiting: holding {holding}, dead {h.cState.dead}, transitioning {h.cState.transitioning}, paused {GameManager.instance.isPaused}");
 		}
 		if (resting || holding || h.cState.dead)
 		{

@@ -3,6 +3,8 @@
 Plugin de BepInEx 5 que corrige y mejora el mod **True Local Co-op** (SilksongCoop 0.1.1, de Nexus, código cerrado)
 para *Hollow Knight: Silksong* (GOG 1.0.30000). No reemplaza al mod: lo parchea con Harmony.
 
+![Co-op con el HUD de P2](docs/coop-0.2.1.jpg)
+
 ## Qué hace
 - **Cámara:** mira hacia adelante y hacia abajo según hacia dónde vas; se descongela si queda pegada; trae a P2 si queda fuera de la pantalla.
 - **HUD de P2 igual al de P1:** máscaras, marco del blasón, carrete de seda con hilos animados, herramientas con su anillo de usos y habilidades.

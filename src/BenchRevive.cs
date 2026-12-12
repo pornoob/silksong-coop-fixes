@@ -92,7 +92,7 @@ internal static class BenchRevivePatch
 			{
 				if (seen.Count > 0)
 				{
-					Plugin.Log.LogInfo($"[Bench revive] P2 pressed Up/Down with P1 down, inside [{string.Join(", ", seen)}]: none is a bench");
+					Plugin.Log.LogDebug($"[Bench revive] P2 pressed Up/Down with P1 down, inside [{string.Join(", ", seen)}]: none is a bench");
 				}
 				return;
 			}
