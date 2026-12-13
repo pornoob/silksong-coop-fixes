@@ -20,6 +20,7 @@
   <Reference Include="TeamCherry.TK2D"><HintPath>$(Managed)/TeamCherry.TK2D.dll</HintPath><Private>false</Private></Reference>
   <Reference Include="UnityEngine.IMGUIModule"><HintPath>$(Managed)/UnityEngine.IMGUIModule.dll</HintPath><Private>false</Private></Reference>
   <Reference Include="TeamCherry.Localization"><HintPath>$(Managed)/TeamCherry.Localization.dll</HintPath><Private>false</Private></Reference>
+  <Reference Include="UnityEngine.AnimationModule"><HintPath>$(Managed)/UnityEngine.AnimationModule.dll</HintPath><Private>false</Private></Reference>
   <Reference Include="UnityEngine.Physics2DModule"><HintPath>$(Managed)/UnityEngine.Physics2DModule.dll</HintPath><Private>false</Private></Reference>
   <Reference Include="PlayMaker"><HintPath>$(Managed)/PlayMaker.dll</HintPath><Private>false</Private></Reference>
   <Reference Include="UnityEngine.UI"><HintPath>$(Managed)/UnityEngine.UI.dll</HintPath><Private>false</Private></Reference>
