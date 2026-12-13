@@ -266,3 +266,44 @@ internal static class MaggotLog
 		Plugin.Log.LogInfo($"[Maggots] {who} maggoted {value} (now P1 {(h1 != null && h1.cState.isMaggoted)}, P2 {(h2 != null && h2.cState.isMaggoted)}; P2 context {Coop.InP2()})");
 	}
 }
+
+// Curing: the game clears maggots in HeroController.ClearEffectsLite (bench rest, death respawn), but only for the
+// hero it runs on, which is P1. P2 kept her maggots after both died or after resting, and the shared screen border
+// stayed. Here P1's clear also clears P2's maggots, and so does P2's own bench rest in the mod (CoopBench.Burst).
+[HarmonyPatch(typeof(HeroController), nameof(HeroController.ClearEffectsLite))]
+internal static class MaggotCureWithP1
+{
+	private static void Postfix(HeroController __instance)
+	{
+		if (!Coop.Bind() || !Coop.P2Exists())
+		{
+			return;
+		}
+		HeroController h2 = Coop.P2Hero();
+		if (h2 == null || __instance == h2 || !h2.cState.isMaggoted)
+		{
+			return;
+		}
+		Coop.RunAs(h2, () => h2.SetIsMaggoted(false));
+		Plugin.Log.LogInfo("[Maggots] P1's effects cleared (bench or respawn): P2's maggots cleared too");
+	}
+}
+
+[HarmonyPatch]
+internal static class MaggotCureP2Bench
+{
+	private static System.Reflection.MethodBase TargetMethod()
+	{
+		return AccessTools.Method(AccessTools.TypeByName("SilksongCoop.CoopBench"), "Burst") ?? throw new MissingMethodException("CoopBench.Burst");
+	}
+
+	private static void Postfix(HeroController p2)
+	{
+		if (p2 == null || !p2.cState.isMaggoted || !Coop.Bind())
+		{
+			return;
+		}
+		Coop.RunAs(p2, () => p2.SetIsMaggoted(false));
+		Plugin.Log.LogInfo("[Maggots] P2 rested at a bench: P2's maggots cleared");
+	}
+}
