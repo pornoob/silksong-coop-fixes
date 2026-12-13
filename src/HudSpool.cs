@@ -972,6 +972,28 @@ internal static class HudSpool
 				pairs.RemoveAt(i);
 				continue;
 			}
+			if (o.name == "Maggots")
+			{
+				// The maggot nest on the crest frame: P2's shows P2's maggots, not P1's (it was mirrored from P1).
+				HeroController h2 = Coop.Bind() && Coop.P2Exists() ? Coop.P2Hero() : null;
+				bool m = h2 != null && h2.cState.isMaggoted;
+				if (c.gameObject.activeSelf != m)
+				{
+					c.gameObject.SetActive(m);
+				}
+				var mmr = c.GetComponent<MeshRenderer>();
+				if (mmr != null)
+				{
+					mmr.enabled = m;
+				}
+				var mo = o.GetComponent<tk2dBaseSprite>();
+				var mc = c.GetComponent<tk2dBaseSprite>();
+				if (m && mo != null && mc != null && o.gameObject.activeInHierarchy && (mc.Collection != mo.Collection || mc.spriteId != mo.spriteId))
+				{
+					mc.SetSprite(mo.Collection, mo.spriteId);
+				}
+				continue;
+			}
 			if (orbMode >= 0 && UnderOrb(o) && orbLook[orbMode].TryGetValue(OrbPath(o), out Look look))
 			{
 				if (!Apply(c, look))
