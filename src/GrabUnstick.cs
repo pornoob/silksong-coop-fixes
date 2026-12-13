@@ -47,11 +47,16 @@ internal static class GrabUnstickPatch
 		{
 			return true;
 		}
-		HeroController h1 = p1() ?? hero;
 		MeshRenderer mr = hero.GetComponent<MeshRenderer>();
+		if (!hero.controlReqlinquished && hero.acceptingInput && (mr == null || mr.enabled))
+		{
+			return true; // P2 is free (e.g. the enemy died before ever holding her): nothing to undo
+		}
+		HeroController h1 = p1() ?? hero;
 		string before = $"visible {(mr != null && mr.enabled)}, acceptingInput {hero.acceptingInput}, relinquished {hero.controlReqlinquished}";
 		resetForEntry(hero, h1);
 		bool invincible = false;
+		InteractableBase blocking = InteractManager.BlockingInteractable;
 		enterP2();
 		try
 		{
@@ -69,9 +74,18 @@ internal static class GrabUnstickPatch
 		finally
 		{
 			exitP2();
+			InteractManager.BlockingInteractable = blocking;
+		}
+		string grabState = "?";
+		foreach (PlayMakerFSM f in hero.GetComponents<PlayMakerFSM>())
+		{
+			if (f.FsmName == "Roar and Wound States")
+			{
+				grabState = f.ActiveStateName;
+			}
 		}
 		Plugin.Log.LogInfo($"[Grab fix] P2 fully restored after a grab that never let go ({reason}): before {before}, invincible was {invincible}; " +
-			$"now visible {(mr != null && mr.enabled)}, acceptingInput {hero.acceptingInput}, relinquished {hero.controlReqlinquished}");
+			$"now visible {(mr != null && mr.enabled)}, acceptingInput {hero.acceptingInput}, relinquished {hero.controlReqlinquished}, 'Roar and Wound States' in '{grabState}'");
 		return false;
 	}
 }
