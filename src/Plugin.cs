@@ -95,6 +95,12 @@ public class Plugin : BaseUnityPlugin
 
 	private void Update()
 	{
+		// The mod's F5 re-reads only its own config file; re-read ours on the same key so edits here apply too.
+		if (BepInEx.UnityInput.Current.GetKeyDown(KeyCode.F5))
+		{
+			Config.Reload();
+			Logger.LogInfo("[Config] F5: reloaded " + Config.ConfigFilePath + $" (BindOrbFollowsP2Silk {HudSpool.OrbFollowsP2.Value})");
+		}
 		if (BellRider.P2Hero == null)
 		{
 			try
