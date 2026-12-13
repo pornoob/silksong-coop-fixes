@@ -16,7 +16,7 @@ using UnityEngine;
 
 namespace SilksongCoopCamera;
 
-[BepInPlugin("silksongcoop.camera.lookahead", "Silksong Coop Fixes (camera look-ahead, P2 build save, quicksand)", "0.2.1")]
+[BepInPlugin("silksongcoop.camera.lookahead", "Silksong Coop Fixes (camera look-ahead, P2 build save, quicksand)", "0.2.2")]
 [BepInDependency("silksongcoop")]
 public class Plugin : BaseUnityPlugin
 {
@@ -65,6 +65,7 @@ public class Plugin : BaseUnityPlugin
 				Log.LogError("Patch " + type.Name + " failed, that fix stays off: " + e.Message);
 			}
 		}
+		ModPatchRescue.Apply(harmony);
 	}
 
 	private void LateUpdate()
