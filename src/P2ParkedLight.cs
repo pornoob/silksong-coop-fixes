@@ -40,6 +40,7 @@ internal static class P2ParkedLight
 		{
 			donut2.enabled = false;
 		}
+		Diagnose(p1, p2);
 		if (parked())
 		{
 			SpriteRenderer sr = l2.GetComponent<SpriteRenderer>();
@@ -48,5 +49,55 @@ internal static class P2ParkedLight
 				sr.enabled = false;
 			}
 		}
+	}
+
+	// Diagnostic for the "aura": for 1.5 s after P2 is unparked, every 6 frames, log what is drawn on P2.
+	private static bool wasParked;
+	private static float until;
+	private static int frame;
+	private static System.Reflection.FieldInfo p2LightField;
+
+	private static void Diagnose(HeroController p1, HeroController p2)
+	{
+		bool now = parked();
+		if (wasParked && !now)
+		{
+			until = Time.unscaledTime + 1.5f;
+			frame = 0;
+			Plugin.Log.LogInfo($"[P2 light diag] P2 unparked at {(Vector2)p2.transform.position}, P1 at {(Vector2)p1.transform.position}");
+		}
+		wasParked = now;
+		if (now || Time.unscaledTime > until || frame++ % 6 != 0)
+		{
+			return;
+		}
+		var sb = new System.Text.StringBuilder();
+		sb.Append($"[P2 light diag] t-{until - Time.unscaledTime:0.00}s:");
+		foreach (var r in p2.GetComponentsInChildren<Renderer>(false))
+		{
+			if (!r.enabled || r is MeshRenderer && r.gameObject == p2.gameObject)
+			{
+				continue;
+			}
+			float a = r is SpriteRenderer sr ? sr.color.a : 1f;
+			if (a < 0.03f)
+			{
+				continue;
+			}
+			string path = r.name;
+			for (Transform t = r.transform.parent; t != null && t != p2.transform; t = t.parent)
+			{
+				path = t.name + "/" + path;
+			}
+			string ps = "";
+			sb.Append($" [{path} {r.GetType().Name} a{a:0.00} scale {r.transform.lossyScale.x:0.0}{ps}]");
+		}
+		p2LightField ??= AccessTools.Field(AccessTools.TypeByName("SilksongCoop.CoopLights"), "p2Light");
+		if (p2LightField?.GetValue(null) is GameObject cut && cut != null)
+		{
+			var csr = cut.GetComponent<SpriteRenderer>();
+			sb.Append($" | cutout a{(csr != null ? csr.color.a : -1f):0.00} enabled {(csr != null && csr.enabled)} scale {cut.transform.localScale.x:0.0}");
+		}
+		Plugin.Log.LogInfo(sb.ToString());
 	}
 }
