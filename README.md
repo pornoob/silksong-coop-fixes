@@ -15,6 +15,7 @@ para *Hollow Knight: Silksong* (GOG 1.0.30000). No reemplaza al mod: lo parchea 
 - **Mandos:** P2 recupera su mando apretando un botón si se apagó.
 - **Agua y planeo:** vigilantes para no quedar trabadas.
 - **Bestia Campana:** las dos montadas durante el viaje.
+- **Compatibilidad con la actualización del juego del 12-dic-2026:** reaplica los parches de True Local Co-op que la actualización rompió (agua de P2, daño y muerte de P2, muerte de P1 caída) y evita sus errores rojos al arrancar.
 
 ## Requisitos para compilar
 - .NET SDK 8 (en la Steam Deck está en `~/.dotnet`, instalado con `dotnet-install.sh`).
