@@ -1,5 +1,5 @@
 // Al entrar o salir del agua, HeroWaterController manda HeroSurfaceEnter / HeroSurfaceExit por EventRegister a TODAS las FSM.
-// El mod solo aísla FsmCancel, así que cuando P2 sale del agua la FSM "Umbrella Float" de P1 recibe el evento,
+// El mod solo aísla FsmCancel, así que cuando P2 entra o sale del agua la FSM "Umbrella Float" de P1 recibe el evento,
 // le quita el control y la deja congelada en el aire (se deshace al usar un poder o curarse, que cancelan la FSM).
 // Aquí esos eventos, cuando los manda el agua de una jugadora, no llegan a los receptores que cuelgan de la otra.
 using System;
@@ -129,7 +129,7 @@ internal static class WaterEventFilter
 		}
 		string name = eventNameHash == EventRegisterEvents.HeroSurfaceEnter ? "HERO SURFACE ENTER" : "HERO SURFACE EXIT";
 		string key = name + (sender == h2 ? " P2" : " P1");
-		if (kept > 0 && logged.Add(key))
+		if (logged.Add(key + (kept > 0 ? "" : " none")))
 		{
 			Plugin.Log.LogInfo($"[Water events] {name} from {(sender == h2 ? "P2" : "P1")} kept away from the other player's {kept} receiver(s) (logged once)");
 		}
