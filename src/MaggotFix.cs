@@ -22,6 +22,29 @@ internal static class Coop
 	internal static Func<bool> InP2;
 	internal static Action EnterP2, ExitP2, SuspendP2, ResumeP2;
 
+	// Runs action in the given hero's context (P2: EnterP2; P1 while in P2 context: SuspendP2).
+	internal static void RunAs(HeroController hero, Action action)
+	{
+		bool isP2 = hero != null && hero == P2Hero();
+		bool inP2 = InP2();
+		if (isP2 && !inP2)
+		{
+			EnterP2();
+			try { action(); }
+			finally { ExitP2(); }
+		}
+		else if (!isP2 && inP2)
+		{
+			SuspendP2();
+			try { action(); }
+			finally { ResumeP2(); }
+		}
+		else
+		{
+			action();
+		}
+	}
+
 	internal static bool Bind()
 	{
 		if (bound) return true;
@@ -73,7 +96,7 @@ internal static class MaggotCheckRouting
 		{
 			return false;
 		}
-		Transform t1 = h1.transform, t2 = h2.transform;
+		Transform t2 = h2.transform;
 		int n1 = 0, n2 = 0;
 		foreach (EventRegister r in list.ToArray())
 		{
@@ -82,19 +105,17 @@ internal static class MaggotCheckRouting
 				continue;
 			}
 			bool inP2 = Coop.InP2();
-			if (r.transform.IsChildOf(t2) && !inP2)
+			bool ofP2 = r.transform.IsChildOf(t2);
+			if (ofP2 && !inP2)
 			{
 				n2++;
-				Coop.EnterP2();
-				try { r.ReceiveEvent(); }
-				finally { Coop.ExitP2(); }
+				Coop.RunAs(h2, r.ReceiveEvent);
 			}
-			else if (r.transform.IsChildOf(t1) && inP2)
+			else if (!ofP2 && inP2)
 			{
+				// P1's FSMs and the shared HUD (maggot frame, charm) read P1.
 				n1++;
-				Coop.SuspendP2();
-				try { r.ReceiveEvent(); }
-				finally { Coop.ResumeP2(); }
+				Coop.RunAs(h1, r.ReceiveEvent);
 			}
 			else
 			{
@@ -104,7 +125,7 @@ internal static class MaggotCheckRouting
 		if (!logged && (n1 > 0 || n2 > 0))
 		{
 			logged = true;
-			Plugin.Log.LogInfo($"[Maggots] MAGGOT CHECK delivered to each player's FSMs in her own context (P1 {n1}, P2 {n2} switched; logged once)");
+			Plugin.Log.LogInfo($"[Maggots] MAGGOT CHECK delivered to each player's FSMs in her own context (switched: {n1} to P1 context, {n2} to P2 context; logged once)");
 		}
 		return false;
 	}
@@ -135,12 +156,49 @@ internal static class MaggotRegionSpool
 		return __exception;
 	}
 
+	// The game's static MaggotRegion.SetIsMaggoted uses HeroController.instance, which is P1 when P2 falls in:
+	// apply it to the hero the region is acting for, in her own context.
+	[HarmonyPrefix]
+	[HarmonyPatch(nameof(MaggotRegion.SetIsMaggoted))]
+	private static bool StaticSetPrefix(bool value)
+	{
+		HeroController acting = Acting;
+		if (acting == null || acting == HeroController.instance || !Coop.Bind() || !Coop.P2Exists())
+		{
+			return true;
+		}
+		Coop.RunAs(acting, () => acting.SetIsMaggoted(value));
+		return false;
+	}
+
+	// The region tracks a single hero. If the other one is already inside, the newcomer just gets the maggots
+	// (no second set of silk-drain coroutines that would leave the first one's state behind when they leave).
+	[HarmonyPrefix]
+	[HarmonyPatch("OnHeroEnteredWater")]
+	private static bool EnterWaterPrefix(MaggotRegion __instance, HeroController hc)
+	{
+		HeroController inside = insideHero(__instance);
+		if (inside == null || inside == hc || hc == null)
+		{
+			return true;
+		}
+		Coop.RunAs(hc, () => hc.SetIsMaggoted(true));
+		Plugin.Log.LogInfo($"[Maggots] second player in the same maggot water; only maggoted, the region keeps tracking the first one");
+		return false;
+	}
+
 	[HarmonyPrefix]
 	[HarmonyPatch("OnHeroExitedWater")]
-	private static void ExitPrefix(HeroController hc, out HeroController __state)
+	private static bool ExitPrefix(MaggotRegion __instance, HeroController hc, out HeroController __state)
 	{
 		__state = Acting;
+		HeroController inside = insideHero(__instance);
+		if (inside != null && hc != null && inside != hc)
+		{
+			return false; // not the one the region tracks
+		}
 		Acting = hc;
+		return true;
 	}
 
 	[HarmonyFinalizer]
