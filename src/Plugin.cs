@@ -42,6 +42,7 @@ public class Plugin : BaseUnityPlugin
 		Rescue.Enabled = Config.Bind("Camera", "OffscreenRescue", true, "If P2 stays off-screen for a few seconds, for any reason, bring P2 next to P1.");
 		Rescue.Seconds = Config.Bind("Camera", "OffscreenRescueSeconds", 4f, new ConfigDescription("Seconds P2 may stay off-screen before being brought to P1.", new AcceptableValueRange<float>(1f, 30f)));
 		Rescue.Init();
+		HudSpool.OrbFollowsP2 = Config.Bind("HUD", "BindOrbFollowsP2Silk", true, "P2's binding circle shows P2's silk (white when P2 can bind). Off: it copies P1's circle live, as before 0.2.0.");
 		HitFixPatch.Enabled = Config.Bind("Combat", "FixWrongPlayerHits", true, "An enemy hit that reaches a player who isn't touching the attack, while the other player is, goes to the other player.");
 		bool camera = Box.Init();
 		var harmony = new Harmony("silksongcoop.camera.lookahead");

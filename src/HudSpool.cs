@@ -17,6 +17,7 @@ namespace SilksongCoopCamera;
 internal static class HudSpool
 {
 	public static bool Active { get; private set; }
+	internal static BepInEx.Configuration.ConfigEntry<bool> OrbFollowsP2;
 
 	private static int failures;
 	private static float retryAt;
@@ -204,6 +205,10 @@ internal static class HudSpool
 	// Returns which snapshot P2's orb must use, or -1 for the live mirror.
 	private static int OrbMode()
 	{
+		if (OrbFollowsP2 != null && !OrbFollowsP2.Value)
+		{
+			return -1; // option off: P2's bind orb mirrors P1's live (behaviour before 0.2.0)
+		}
 		var pd = PlayerData.instance;
 		if (p1Orb == null && p1Spool != null)
 		{
