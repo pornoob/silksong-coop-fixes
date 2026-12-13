@@ -37,3 +37,54 @@ internal static class TrackerLog
 		}
 	}
 }
+
+// The fix: TreasureTracker.Start sets its animator to the end of "Ping" (animator.Play(Ping, 0, 1f)) so nothing shows.
+// The mod parks P2 at each room change by turning her object off and on again; an Animator that is re-enabled restarts
+// its default state, which is "Ping" from the beginning, so P2's halo played once on every room change even with the
+// tracker tool not equipped. After any re-enable, an inactive tracker's ping is sent back to its end.
+internal static class TrackerPingFix
+{
+	private static readonly AccessTools.FieldRef<TreasureTracker, bool> Active = AccessTools.FieldRefAccess<TreasureTracker, bool>("isActive");
+	private static readonly AccessTools.FieldRef<TreasureTracker, Animator> Anim = AccessTools.FieldRefAccess<TreasureTracker, Animator>("animator");
+	private static readonly int PingId = Animator.StringToHash("Ping");
+	private static TreasureTracker tracker;
+	private static HeroController owner;
+	private static bool logged;
+
+	public static void Tick()
+	{
+		if (!Coop.Bind() || !Coop.P2Exists())
+		{
+			return;
+		}
+		HeroController h2 = Coop.P2Hero();
+		if (h2 == null || !h2.gameObject.activeInHierarchy)
+		{
+			return;
+		}
+		if (owner != h2 || tracker == null)
+		{
+			owner = h2;
+			tracker = h2.GetComponentInChildren<TreasureTracker>(true);
+		}
+		if (tracker == null || Active(tracker))
+		{
+			return;
+		}
+		Animator a = Anim(tracker);
+		if (a == null || !a.isActiveAndEnabled)
+		{
+			return;
+		}
+		AnimatorStateInfo st = a.GetCurrentAnimatorStateInfo(0);
+		if (st.shortNameHash == PingId && st.normalizedTime < 1f)
+		{
+			a.Play(PingId, 0, 1f);
+			if (!logged)
+			{
+				logged = true;
+				Plugin.Log.LogInfo($"[Tracker] P2's tracker is off but its ping restarted (at {st.normalizedTime:0.00}), sent to its end (logged once)");
+			}
+		}
+	}
+}

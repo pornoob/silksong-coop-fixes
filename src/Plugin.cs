@@ -98,6 +98,7 @@ public class Plugin : BaseUnityPlugin
 	private void Update()
 	{
 		Run("Camera focus", CameraFocus.Tick);
+		Run("Tracker ping", TrackerPingFix.Tick);
 		// The mod's F5 re-reads only its own config file; re-read ours on the same key so edits here apply too.
 		if (BepInEx.UnityInput.Current.GetKeyDown(KeyCode.F5))
 		{
