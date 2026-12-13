@@ -10,7 +10,7 @@ using HarmonyLib;
 
 namespace SilksongCoopCamera;
 
-[BepInPlugin("silksong.coopfixes.early", "Silksong Coop Fixes (early: skip the mod's broken patches)", "0.2.4")]
+[BepInPlugin("silksong.coopfixes.early", "Silksong Coop Fixes (early: skip the mod's broken patches)", "0.2.5")]
 public class EarlySkip : BaseUnityPlugin
 {
 	private static readonly HashSet<string> Skip = new HashSet<string>();
