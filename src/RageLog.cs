@@ -14,6 +14,9 @@ internal static class RageLog
 	private static readonly AccessTools.FieldRef<HeroController, HeroController.WarriorCrestStateInfo> warrior =
 		AccessTools.FieldRefAccess<HeroController, HeroController.WarriorCrestStateInfo>("warriorState");
 
+	// ResetWarriorRageEffect runs every frame during the grace window (IsInRageMode stays true): log the end once per rage.
+	private static readonly HashSet<HeroController> endLogged = new HashSet<HeroController>();
+
 	private static string Who(HeroController h)
 	{
 		if (!Coop.Bind() || !Coop.P2Exists()) return "P1";
@@ -56,6 +59,7 @@ internal static class RageLog
 		var w = warrior(__instance);
 		if (w.IsInRageMode && w.RageModeHealCount == 0)
 		{
+			endLogged.Remove(__instance);
 			Plugin.Log.LogInfo($"[Rage] {Who(__instance)} rage started: {w.RageEffectTimeLeft:F2}s (heal window {w.RageHealTimeLeft:F2}s)");
 		}
 	}
@@ -66,6 +70,8 @@ internal static class RageLog
 	{
 		var w = warrior(__instance);
 		if (!w.IsInRageMode) return;
+		// Early cuts (time still left) are always logged; the normal end only once.
+		if (w.RageEffectTimeLeft <= 0f && !endLogged.Add(__instance)) return;
 		Plugin.Log.LogInfo($"[Rage] {Who(__instance)} rage ending (effect time left {w.RageEffectTimeLeft:F2}s, heal time left {w.RageHealTimeLeft:F2}s); via {Caller()}");
 	}
 }
