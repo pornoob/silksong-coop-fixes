@@ -274,6 +274,21 @@ internal static class HitFixPatch
 				&& ((!sandThis && sandOther) || (sandThis == sandOther && wormOther + 1f < wormThis));
 			// The mod enters P2 context for every hit on P2 before this runs, so the context only matters for P1.
 			bool wrong = Enabled.Value && (isP2 || !context) && otherOk && (wrongEnemy || wrongSink);
+			if (!isP2 && !wrong && hazardType != HazardType.SINK)
+			{
+				// Diagnostic: every hit P1 takes in co-op, with where it came from (to catch hits meant for P2).
+				var st = new System.Diagnostics.StackTrace(2, false);
+				var frames = new System.Collections.Generic.List<string>();
+				for (int i = 0; i < st.FrameCount && frames.Count < 5; i++)
+				{
+					var m = st.GetFrame(i)?.GetMethod();
+					if (m != null)
+					{
+						frames.Add(m.DeclaringType?.Name + "." + m.Name);
+					}
+				}
+				Plugin.Log.LogInfo($"[Hit] P1 TakeDamage {damageAmount} from '{src}' ({hazardType}); gap P1 {gapThis:F2}, P2 {gapOther:F2}; P2 context {context}; via {string.Join(" < ", frames)}");
+			}
 			if (wrong || hazardType == HazardType.SINK)
 			Plugin.Log.LogInfo($"[Hit] {who} TakeDamage {damageAmount} from '{src}' ({hazardType}); gap {who} {gapThis:F2}, other {gapOther:F2}; in sand {who} {sandThis}, other {sandOther}; worm gap {who} {wormThis:F1} ('{nearThis}'), other {wormOther:F1} ('{nearOther}'); P2 context {context}" + (wrong ? " -> WRONG PLAYER, giving it to " + (isP2 ? "P1" : "P2") : ""));
 			if (!wrong)
