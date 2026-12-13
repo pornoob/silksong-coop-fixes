@@ -23,6 +23,7 @@ internal static class HitFixPatch
 	private static Func<HeroController> p2Hero;
 	private static Func<bool> inP2;
 	private static bool redirecting;
+	private static readonly System.Collections.Generic.Dictionary<string, float> p1HitLog = new System.Collections.Generic.Dictionary<string, float>();
 
 	private static void Bind()
 	{
@@ -274,12 +275,14 @@ internal static class HitFixPatch
 				&& ((!sandThis && sandOther) || (sandThis == sandOther && wormOther + 1f < wormThis));
 			// The mod enters P2 context for every hit on P2 before this runs, so the context only matters for P1.
 			bool wrong = Enabled.Value && (isP2 || !context) && otherOk && (wrongEnemy || wrongSink);
-			if (!isP2 && !wrong && hazardType != HazardType.SINK)
+			if (!isP2 && !wrong && hazardType != HazardType.SINK
+				&& (!p1HitLog.TryGetValue(src, out float nextLog) || Time.unscaledTime >= nextLog))
 			{
+				p1HitLog[src] = Time.unscaledTime + 0.5f;
 				// Diagnostic: every hit P1 takes in co-op, with where it came from (to catch hits meant for P2).
 				var st = new System.Diagnostics.StackTrace(2, false);
 				var frames = new System.Collections.Generic.List<string>();
-				for (int i = 0; i < st.FrameCount && frames.Count < 5; i++)
+				for (int i = 0; i < st.FrameCount && frames.Count < 12; i++)
 				{
 					var m = st.GetFrame(i)?.GetMethod();
 					if (m != null)
@@ -287,7 +290,7 @@ internal static class HitFixPatch
 						frames.Add(m.DeclaringType?.Name + "." + m.Name);
 					}
 				}
-				Plugin.Log.LogInfo($"[Hit] P1 TakeDamage {damageAmount} from '{src}' ({hazardType}); gap P1 {gapThis:F2}, P2 {gapOther:F2}; P2 context {context}; via {string.Join(" < ", frames)}");
+				Plugin.Log.LogInfo($"[Hit] P1 TakeDamage {damageAmount} from '{src}' ({hazardType}); gap P1 {gapThis:F2}, P2 {gapOther:F2}; P2 context {context}; P1 can take damage {__instance.CanTakeDamage()}; via {string.Join(" < ", frames)}");
 			}
 			if (wrong || hazardType == HazardType.SINK)
 			Plugin.Log.LogInfo($"[Hit] {who} TakeDamage {damageAmount} from '{src}' ({hazardType}); gap {who} {gapThis:F2}, other {gapOther:F2}; in sand {who} {sandThis}, other {sandOther}; worm gap {who} {wormThis:F1} ('{nearThis}'), other {wormOther:F1} ('{nearOther}'); P2 context {context}" + (wrong ? " -> WRONG PLAYER, giving it to " + (isP2 ? "P1" : "P2") : ""));
