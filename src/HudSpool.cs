@@ -986,6 +986,10 @@ internal static class HudSpool
 			}
 			if (o.parent != null && UnderMaggots(o.parent))
 			{
+				if (c.gameObject.activeSelf)
+				{
+					c.gameObject.SetActive(false);
+				}
 				continue; // children of the maggot nest (the bursts) belong to P1's maggots, not P2's
 			}
 			if (o.name == "Maggots")

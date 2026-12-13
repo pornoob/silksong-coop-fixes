@@ -71,7 +71,6 @@ internal static class GateSwimVertical
 		{
 			p1.cState.swimming = false;
 			__state = true;
-			GateSwimFix.Latch = true;
 		}
 	}
 
