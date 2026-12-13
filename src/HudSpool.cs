@@ -961,6 +961,18 @@ internal static class HudSpool
 		}
 	}
 
+	private static bool UnderMaggots(Transform t)
+	{
+		for (; t != null; t = t.parent)
+		{
+			if (t.name == "Maggots")
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
 	private static void Sync()
 	{
 		int orbMode = OrbMode();
@@ -971,6 +983,10 @@ internal static class HudSpool
 			{
 				pairs.RemoveAt(i);
 				continue;
+			}
+			if (o.parent != null && UnderMaggots(o.parent))
+			{
+				continue; // children of the maggot nest (the bursts) belong to P1's maggots, not P2's
 			}
 			if (o.name == "Maggots")
 			{
