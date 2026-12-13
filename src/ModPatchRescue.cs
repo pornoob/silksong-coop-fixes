@@ -130,7 +130,10 @@ internal static class ModPatchRescue
 				// or every rebuild of Die throws again.
 				try
 				{
-					harmony.Unpatch(die, modDiePrefix);
+					if (ModPatched(die, modDiePrefix))
+					{
+						harmony.Unpatch(die, modDiePrefix);
+					}
 				}
 				catch (Exception e)
 				{
@@ -290,7 +293,8 @@ internal static class ModPatchRescue
 
 		private static int Patch(Harmony harmony, Type swr, string name, HarmonyMethod prefix, HarmonyMethod finalizer)
 		{
-			MethodInfo m = AccessTools.DeclaredMethod(swr, name);
+			// Not AccessTools.DeclaredMethod: it logs a warning for each name this game version lacks (DoTriggerEnter).
+			MethodInfo m = swr.GetMethod(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
 			if (m == null)
 			{
 				return 0;
