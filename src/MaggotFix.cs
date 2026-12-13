@@ -178,7 +178,8 @@ internal static class MaggotRegionSpool
 	private static bool EnterWaterPrefix(MaggotRegion __instance, HeroController hc)
 	{
 		HeroController inside = insideHero(__instance);
-		if (inside == null || inside == hc || hc == null)
+		// A tracked hero who left without HeroExited (rescue, respawn, P2 parked) no longer counts as inside.
+		if (inside == null || inside == hc || hc == null || !inside.cState.swimming)
 		{
 			return true;
 		}
