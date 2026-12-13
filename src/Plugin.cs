@@ -72,7 +72,6 @@ public class Plugin : BaseUnityPlugin
 	private void LateUpdate()
 	{
 		HudClone.LateTick();
-		Run("Parked light", P2ParkedLight.LateTick);
 	}
 
 	private static readonly System.Collections.Generic.Dictionary<string, float> nextTickLog = new System.Collections.Generic.Dictionary<string, float>();

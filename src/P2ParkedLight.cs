@@ -1,51 +1,51 @@
-// Al cambiar de sala el mod aparca a P2 (oculta) 1-2 s. Mientras tanto no refleja la luz de P1 en la HeroLight de P2
-// (CoopLights.MirrorHeroLight sale si PlayerTwo.Parked), así que la HeroLight de P2 hace su propio fundido de entrada y
-// se ve como un "aura" que crece en la posición de P2; al desaparcar, el reflejo la atenúa por cercanía y se apaga.
-// Aquí la HeroLight de P2 se mantiene apagada mientras P2 está aparcada.
+// The "aura" on P2 at every room change (seen in a screen recording): a ring of light with a bright rim centred on P2,
+// visible as she appears and gone in about a second. P2's HeroLight has a child "white_light_donut" that the mod's
+// CoopLights.MirrorHeroLight copies from P1's (scale, alpha by distance). P1's own donut is not seen there, P2's is.
+// After MirrorHeroLight: P2's donut stays off, and while P2 is parked her whole HeroLight stays off.
 using System;
 using HarmonyLib;
 using UnityEngine;
 
 namespace SilksongCoopCamera;
 
+[HarmonyPatch]
 internal static class P2ParkedLight
 {
 	private static Func<bool> parked;
-	private static bool failed, logged;
+	private static bool logged;
 
-	public static void LateTick()
+	private static System.Reflection.MethodBase TargetMethod()
 	{
-		if (failed || !Coop.Bind() || !Coop.P2Exists())
+		Type lights = AccessTools.TypeByName("SilksongCoop.CoopLights") ?? throw new MissingMethodException("SilksongCoop.CoopLights");
+		parked = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(AccessTools.TypeByName("SilksongCoop.PlayerTwo"), "Parked"));
+		return AccessTools.Method(lights, "MirrorHeroLight") ?? throw new MissingMethodException("CoopLights.MirrorHeroLight");
+	}
+
+	private static void Postfix(HeroController p1, HeroController p2)
+	{
+		Transform l2 = p2 != null ? p2.transform.Find("HeroLight") : null;
+		if (l2 == null)
 		{
 			return;
 		}
-		if (parked == null)
+		SpriteRenderer donut2 = l2.Find("white_light_donut")?.GetComponent<SpriteRenderer>();
+		if (!logged && p1 != null)
 		{
-			try
-			{
-				parked = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(AccessTools.TypeByName("SilksongCoop.PlayerTwo"), "Parked"));
-			}
-			catch (Exception e)
-			{
-				failed = true;
-				Plugin.Log.LogWarning("[Parked light] PlayerTwo.Parked not found: " + e.Message);
-				return;
-			}
+			logged = true;
+			SpriteRenderer donut1 = p1.transform.Find("HeroLight/white_light_donut")?.GetComponent<SpriteRenderer>();
+			Plugin.Log.LogInfo($"[P2 light] donut P1: {(donut1 != null ? $"enabled {donut1.enabled} colour {donut1.color} layer {donut1.sortingLayerName}/{donut1.sortingOrder}" : "none")}; "
+				+ $"P2: {(donut2 != null ? $"enabled {donut2.enabled} colour {donut2.color} layer {donut2.sortingLayerName}/{donut2.sortingOrder}" : "none")}. P2's donut kept off (logged once)");
 		}
-		if (!parked())
+		if (donut2 != null)
 		{
-			return;
+			donut2.enabled = false;
 		}
-		HeroController h2 = Coop.P2Hero();
-		Transform light = h2 != null ? h2.transform.Find("HeroLight") : null;
-		SpriteRenderer sr = light != null ? light.GetComponent<SpriteRenderer>() : null;
-		if (sr != null && sr.enabled)
+		if (parked())
 		{
-			sr.enabled = false;
-			if (!logged)
+			SpriteRenderer sr = l2.GetComponent<SpriteRenderer>();
+			if (sr != null)
 			{
-				logged = true;
-				Plugin.Log.LogInfo("[Parked light] P2's HeroLight kept off while P2 is parked (logged once)");
+				sr.enabled = false;
 			}
 		}
 	}
