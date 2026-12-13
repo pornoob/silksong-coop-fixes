@@ -1,4 +1,4 @@
-// Camera focus on demand: a player clicks the right stick (R3) on her controller and the camera follows only her
+// Camera focus on demand: a player clicks the left stick (L3) on her controller and the camera follows only her
 // (normal zoom, no shared view, no leash pulling the other one back). Clicking again, or the other player clicking hers,
 // changes it. It turns off by itself when the followed player is parked, down or dead.
 using System;
@@ -67,12 +67,12 @@ internal static class CameraFocus
 		InputDevice d2 = p2Device();
 		foreach (InputDevice d in InputManager.Devices)
 		{
-			if (d == null || !d.RightStickButton.WasPressed)
+			if (d == null || !d.LeftStickButton.WasPressed)
 			{
 				continue;
 			}
 			int who = d == d2 ? 2 : 1;
-			Set(Focus == who ? 0 : who, $"R3 on {d.Name} ({(who == 2 ? "P2's" : "P1's")} controller)");
+			Set(Focus == who ? 0 : who, $"L3 on {d.Name} ({(who == 2 ? "P2's" : "P1's")} controller)");
 			break;
 		}
 	}
