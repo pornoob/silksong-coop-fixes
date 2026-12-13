@@ -263,6 +263,16 @@ internal static class MaggotLog
 		}
 		HeroController h1 = Coop.P1Hero(), h2 = Coop.P2Hero();
 		string who = __instance == h2 ? "P2" : (__instance == h1 ? "P1" : __instance.name);
+		// The maggot screen border is one shared status: keep it while either player has maggots.
+		bool any = (h1 != null && h1.cState.isMaggoted) || (h2 != null && h2.cState.isMaggoted);
+		if (any)
+		{
+			StatusVignette.AddStatus(StatusVignette.StatusTypes.Maggoted);
+		}
+		else
+		{
+			StatusVignette.RemoveStatus(StatusVignette.StatusTypes.Maggoted);
+		}
 		Plugin.Log.LogInfo($"[Maggots] {who} maggoted {value} (now P1 {(h1 != null && h1.cState.isMaggoted)}, P2 {(h2 != null && h2.cState.isMaggoted)}; P2 context {Coop.InP2()})");
 	}
 }
@@ -283,6 +293,10 @@ internal static class MaggotCureWithP1
 		if (h2 == null || __instance == h2 || !h2.cState.isMaggoted)
 		{
 			return;
+		}
+		if (h2.cState.swimming && MaggotRegion.IsInsideAny)
+		{
+			return; // P2 is still in maggot water: curing her there would leave the region out of step
 		}
 		Coop.RunAs(h2, () => h2.SetIsMaggoted(false));
 		Plugin.Log.LogInfo("[Maggots] P1's effects cleared (bench or respawn): P2's maggots cleared too");
@@ -305,5 +319,39 @@ internal static class MaggotCureP2Bench
 		}
 		Coop.RunAs(p2, () => p2.SetIsMaggoted(false));
 		Plugin.Log.LogInfo("[Maggots] P2 rested at a bench: P2's maggots cleared");
+	}
+}
+
+// Cleansing water (UnMaggotRegion) ends with the static MaggotRegion.SetIsMaggoted(false), which uses
+// HeroController.instance (P1). Its coroutine is wrapped so that, while it runs, the region acts for the hero it is cleaning.
+[HarmonyPatch(typeof(UnMaggotRegion), "UnMaggot")]
+internal static class UnMaggotForHero
+{
+	private static void Postfix(HeroController hero, ref System.Collections.IEnumerator __result)
+	{
+		__result = Wrap(__result, hero);
+	}
+
+	private static System.Collections.IEnumerator Wrap(System.Collections.IEnumerator inner, HeroController hero)
+	{
+		while (true)
+		{
+			HeroController prev = MaggotRegionSpool.Acting;
+			MaggotRegionSpool.Acting = hero;
+			bool more;
+			try
+			{
+				more = inner.MoveNext();
+			}
+			finally
+			{
+				MaggotRegionSpool.Acting = prev;
+			}
+			if (!more)
+			{
+				yield break;
+			}
+			yield return inner.Current;
+		}
 	}
 }
