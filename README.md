@@ -7,13 +7,14 @@ para *Hollow Knight: Silksong* (GOG 1.0.30000). No reemplaza al mod: lo parchea 
 
 ## Qué hace
 - **Cámara:** mira hacia adelante y hacia abajo según hacia dónde vas; se descongela si queda pegada; trae a P2 si queda fuera de la pantalla (salvo si una jugadora pidió la cámara con L3+R3).
-- **HUD de P2 igual al de P1:** máscaras, marco del blasón, carrete de seda con hilos animados, herramientas con su anillo de usos y habilidades.
+- **HUD de P2 igual al de P1:** máscaras, brillo de los hilos con seda para atar, marco del blasón, carrete de seda con hilos animados, herramientas con su anillo de usos y habilidades.
 - **Equipo de P2:** se guarda al salir del juego.
 - **Golpes:** van a la jugadora que corresponde, también el vapor, la niebla y otros golpes "directos" del juego.
 - **Engranajes:** P2 ya no queda pegada sin control al tocarlos.
 - **Látigos y golpes de varios impactos:** la herida va a quien toca el golpe; si toca a las dos, las dos reciben daño y el enemigo sigue con su objetivo.
 - **Gusanos de arena:** agarran a la jugadora que está en la arena.
-- **Peligros:** pisadas seguras para reaparecer (nunca dentro del terreno ni sobre púas); P2 revive a P1 en un banco.
+- **Peligros:** pisadas seguras para reaparecer (nunca dentro del terreno ni sobre púas); P2 revive a P1 en un banco y se sienta con el mismo botón.
+- **Túneles:** si una jugadora está dentro de un túnel y la otra fuera, se ven las dos (sin cortina negra ni recuadro).
 - **Mandos:** P2 recupera su mando apretando un botón si se apagó.
 - **Agua y planeo:** vigilantes para no quedar trabadas.
 - **Bestia Campana:** las dos montadas durante el viaje.
