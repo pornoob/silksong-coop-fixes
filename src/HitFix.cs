@@ -215,7 +215,7 @@ internal static class HitFixPatch
 		if (Time.unscaledTime >= nextFreeLog)
 		{
 			nextFreeLog = Time.unscaledTime + 1f;
-			Plugin.Log.LogInfo($"[Hit] the worm's grab locked {(h == HeroController.UnsafeInstance ? "P1" : "P2")}, who wasn't caught (relinquished {h.controlReqlinquished}, input {h.acceptingInput}, roar/wound state '{state}'); giving control back");
+			Plugin.Log.LogInfo($"[Hit] the worm's grab (or a redirected direct hit) locked {(h == HeroController.UnsafeInstance ? "P1" : "P2")}, who wasn't caught (relinquished {h.controlReqlinquished}, input {h.acceptingInput}, roar/wound state '{state}'); giving control back");
 		}
 		if (roarBusy)
 		{
@@ -274,9 +274,10 @@ internal static class HitFixPatch
 			bool wrongSink = hazardType == HazardType.SINK
 				&& ((!sandThis && sandOther) || (sandThis == sandOther && wormOther + 1f < wormThis));
 			// Direct hits (DamageHeroDirectly: steam, fog, some slashes) always land on P1. If P1 isn't touching the
-			// source and P2 is clearly nearer (1 unit or more), it was P2's.
+			// source and P2 is touching it or right next to it (1.5 units) and clearly nearer (1 unit or more), it was P2's.
+			// (Both far away, e.g. 40 vs 25 units in Song_10, means the gap can't tell: leave it on P1.)
 			bool wrongDirect = DirectHitMark.Depth > 0 && !isP2 && go != null && hazardType != HazardType.SINK
-				&& gapThis > 0.5f && gapOther + 1f < gapThis;
+				&& gapThis > 0.5f && gapOther <= 1.5f && gapOther + 1f < gapThis;
 			// The mod enters P2 context for every hit on P2 before this runs, so the context only matters for P1.
 			bool wrong = Enabled.Value && (isP2 || !context) && otherOk && (wrongEnemy || wrongSink || wrongDirect);
 			if (!isP2 && !wrong && hazardType != HazardType.SINK
@@ -302,9 +303,10 @@ internal static class HitFixPatch
 			{
 				return true;
 			}
-			if (hazardType == HazardType.SINK)
+			if (hazardType == HazardType.SINK || wrongDirect)
 			{
 				// The worm also grabs "the hero" (P1) with its roar/wound lock: free the one that wasn't caught.
+				// Same for steam: it puts P1 in 'Multihit Hazard - Steam' whoever touched it, and without the hit P1 stays there.
 				FreeUntil = Time.unscaledTime + 6f;
 				Freed = __instance;
 			}
