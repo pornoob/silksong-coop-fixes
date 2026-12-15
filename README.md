@@ -11,6 +11,7 @@ para *Hollow Knight: Silksong* (GOG 1.0.30000). No reemplaza al mod: lo parchea 
 - **Equipo de P2:** se guarda al salir del juego.
 - **Golpes:** van a la jugadora que corresponde, también el vapor, la niebla y otros golpes "directos" del juego.
 - **Engranajes:** P2 ya no queda pegada sin control al tocarlos.
+- **Látigos y golpes de varios impactos:** la herida va a quien toca el golpe; si toca a las dos, las dos reciben daño y el enemigo sigue con su objetivo.
 - **Gusanos de arena:** agarran a la jugadora que está en la arena.
 - **Peligros:** pisadas seguras para reaparecer (nunca dentro del terreno ni sobre púas); P2 revive a P1 en un banco.
 - **Mandos:** P2 recupera su mando apretando un botón si se apagó.
