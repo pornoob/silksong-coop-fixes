@@ -261,6 +261,116 @@ internal static class HudSpool
 	}
 
 	private static Func<int> p2Silk, p2SilkMax;
+
+	// P2's own spool state, read inside the mod's P2 build scope (CoopBuild.PushScope/PopScope) twice a second:
+	// the bar is as long as the basic maximum (spool upgrades), and the Spool Extender piece shows only when P2's
+	// own maximum includes it. P1's HUD pieces for these (extender, right cap, bind notch) are not mirrored.
+	private static MethodInfo pushScope, popScope;
+	private static float nextSpoolRead;
+	private static int p2Basic = -1, p2Max = -1;
+	private static string lastSpoolDiag;
+	private static Transform extTool, extSprite, p1ExtTool, p1ExtSprite, p1CapRAnchored, notch;
+	private static bool extSpriteSet;
+	// Copies that Sync() leaves alone entirely (P2's own state decides them).
+	private static readonly HashSet<Transform> ownAll = new HashSet<Transform>();
+	private static readonly Dictionary<GameObject, bool> chunkGlow = new Dictionary<GameObject, bool>();
+	private const int BindCost = 9; // SilkSpool.BindCost
+
+	private static string SpoolState(PlayerData pd)
+	{
+		ToolItem ext = GlobalSettings.Gameplay.SpoolExtenderTool;
+		string tool = ext == null ? "no extender tool" : $"extender equipped {ext.IsEquipped} (by name, uncached: {ToolItemManager.IsToolEquipped(ext.name)})";
+		return $"silkMax {pd.silkMax}, basic {pd.CurrentSilkMaxBasic}, max {pd.CurrentSilkMax}, {tool}, tools state {ToolItemManager.ActiveState}, crest '{pd.CurrentCrestID}'";
+	}
+
+	private static void ReadSpoolState()
+	{
+		if (Time.unscaledTime < nextSpoolRead)
+		{
+			return;
+		}
+		nextSpoolRead = Time.unscaledTime + 0.5f;
+		PlayerData pd = PlayerData.instance;
+		if (pd == null || pushScope == null || popScope == null || (Coop.Bind() && Coop.InP2()))
+		{
+			return;
+		}
+		string p1 = SpoolState(pd), p2;
+		bool pushed = false;
+		try
+		{
+			pushScope.Invoke(null, null);
+			pushed = true;
+			p2Basic = pd.CurrentSilkMaxBasic;
+			p2Max = pd.CurrentSilkMax;
+			p2 = SpoolState(pd);
+		}
+		finally
+		{
+			if (pushed) popScope.Invoke(null, null);
+		}
+		// Diagnostic for P2's maximum flipping between 9 and 11: one line whenever any of these change.
+		string diag = $"P1: {p1} | P2: {p2}";
+		if (diag != lastSpoolDiag)
+		{
+			lastSpoolDiag = diag;
+			Plugin.Log.LogInfo($"[HUD spool] silk maximum (mod says P2 max {p2SilkMax()}, P2 silk {p2Silk()}): {diag}");
+		}
+	}
+
+	// After Sync(): P2's own extender piece, right cap and bind notch.
+	private static void ApplyOwnSpoolParts(bool ext, int basic)
+	{
+		if (extTool != null && p1ExtTool != null)
+		{
+			// The game keeps the piece at a fixed offset from the bar's right end (PositionRelativeTo, 1.13).
+			float off = p1CapRAnchored != null ? p1ExtTool.localPosition.x - p1CapRAnchored.localPosition.x : 1.13f;
+			float x = (capRAnchored != null ? capRAnchored.localPosition.x : p1ExtTool.localPosition.x - off) + off;
+			extTool.localPosition = new Vector3(x, p1ExtTool.localPosition.y, p1ExtTool.localPosition.z);
+			extTool.localScale = p1ExtTool.localScale;
+			if (!extTool.gameObject.activeSelf) extTool.gameObject.SetActive(true);
+		}
+		if (extSprite != null)
+		{
+			if (extSprite.gameObject.activeSelf != ext) extSprite.gameObject.SetActive(ext);
+			if (ext)
+			{
+				var mr = extSprite.GetComponent<MeshRenderer>();
+				if (mr != null && !mr.enabled) mr.enabled = true;
+				var tk = extSprite.GetComponent<tk2dBaseSprite>();
+				if (tk != null && !extSpriteSet)
+				{
+					// Its resting look: the last frame of 'Spool Extender Appear'.
+					var lib = p1ExtSprite != null ? p1ExtSprite.GetComponent<tk2dSpriteAnimator>()?.Library : null;
+					var clip = lib != null ? lib.GetClipByName("Spool Extender Appear") : null;
+					if (clip != null && clip.frames != null && clip.frames.Length > 0)
+					{
+						var f = clip.frames[clip.frames.Length - 1];
+						tk.SetSprite(f.spriteCollection, f.spriteId);
+						extSpriteSet = true;
+					}
+				}
+				if (tk != null && tk.color != Color.white) tk.color = Color.white;
+			}
+		}
+		if (capR != null)
+		{
+			// With the extender on, the game hides the right cap (Cap R's 'Shatter' FSM).
+			var mr = capR.GetComponent<MeshRenderer>();
+			if (mr != null && mr.enabled == ext) mr.enabled = !ext;
+		}
+		if (notch != null)
+		{
+			// SilkSpool.RefreshBindNotch: shown when the basic maximum is above the bind cost.
+			bool show = basic > BindCost;
+			if (notch.gameObject.activeSelf != show) notch.gameObject.SetActive(show);
+			if (show)
+			{
+				Vector3 lp = notch.localPosition;
+				notch.localPosition = new Vector3(p1SilkSpool.firstChunk_x + p1SilkSpool.chunkDistance_x * BindCost, lp.y, lp.z);
+			}
+		}
+	}
 	private static PropertyInfo hudTools;
 
 	private static readonly HashSet<Type> keep = new HashSet<Type>
@@ -497,8 +607,9 @@ internal static class HudSpool
 		c.transform.localScale = p1c.localScale;
 	}
 
-	private static void AnimateChunk(int i, GameObject c, bool want)
+	private static void AnimateChunk(int i, GameObject c, bool want, bool glow)
 	{
+		chunkGlow[c] = glow;
 		if (i == 0) CompareChunks();
 		MatchP1Look(c);
 		if (idleLib == null && p1ChunkParentT != null)
@@ -547,7 +658,7 @@ internal static class HudSpool
 		if (want && !on)
 		{
 			c.SetActive(true);
-			an.AnimationCompleted = (a, clip) => { var idle = a.Library.GetClipByName("SilkChunk Idle " + v); if (idle != null) a.Play(idle); };
+			an.AnimationCompleted = (a, clip) => { var idle = RestClip(a, v, chunkGlow.TryGetValue(a.gameObject, out bool g) && g); if (idle != null) a.Play(idle); };
 			var up = an.Library.GetClipByName("SilkChunk Up" + v);
 			if (up != null) an.Play(up); else an.Play("SilkChunk Idle " + v);
 		}
@@ -564,13 +675,25 @@ internal static class HudSpool
 				c.SetActive(false);
 			}
 		}
-		else if (want && on && (!an.Playing || (an.CurrentClip != null && an.CurrentClip.name.StartsWith("SilkChunk Up") && an.ClipTimeSeconds > 1.5f)))
+		else if (want && on)
 		{
-			// Safety: never left without an animation, nor stuck in "Up" if that clip loops.
-			var idle = an.Library.GetClipByName("SilkChunk Idle " + v);
-			if (idle != null) an.Play(idle);
+			var rest = RestClip(an, v, glow);
+			string cur = an.CurrentClip != null ? an.CurrentClip.name : "";
+			// Safety: never left without an animation, nor stuck in "Up" if that clip loops. And at rest, the clip
+			// that matches the glow (enough silk to bind or not).
+			bool stuck = !an.Playing || (cur.StartsWith("SilkChunk Up") && an.ClipTimeSeconds > 1.5f);
+			bool wrongRest = rest != null && cur != rest.name && (cur.StartsWith("SilkChunk Idle") || cur.StartsWith("SilkChunk Glow"));
+			if (rest != null && (stuck || wrongRest)) an.Play(rest);
 		}
 		chunkOn[c] = want;
+	}
+
+	// A thread's clip at rest: "Glow" while there is enough silk to bind, else "Idle" (as SilkChunk.PlayIdle).
+	private static tk2dSpriteAnimationClip RestClip(tk2dSpriteAnimator an, string v, bool glow)
+	{
+		if (an == null || an.Library == null) return null;
+		tk2dSpriteAnimationClip clip = glow ? an.Library.GetClipByName("SilkChunk Glow " + v) : null;
+		return clip ?? an.Library.GetClipByName("SilkChunk Idle " + v);
 	}
 
 	private static void LearnChunkSpots()
@@ -639,6 +762,10 @@ internal static class HudSpool
 		haveP1Ready = false;
 		ownPosition.Clear();
 		ownSprite.Clear();
+		ownAll.Clear();
+		chunkGlow.Clear();
+		extTool = extSprite = p1ExtTool = p1ExtSprite = p1CapRAnchored = notch = null;
+		extSpriteSet = false;
 		lastMax = -1;
 		lastCrest = null;
 		rings.Clear();
@@ -671,9 +798,14 @@ internal static class HudSpool
 		tools.localScale = p1Tools.lossyScale;
 
 		int max = Mathf.Max(1, p2SilkMax());
+		ReadSpoolState();
+		// Extender: P2's own maximum is above its basic one. The bar then ends at the basic maximum and the threads
+		// go on over the extender piece, as in the game; without it (or before the first read) the bar is the maximum.
+		bool ext = p2Basic > 0 && p2Max > p2Basic && max > p2Basic;
+		int basic = ext ? p2Basic : max;
 		{
 			// Same as SilkSpool.DrawSpool.
-			float x = p1SilkSpool.firstChunk_x + p1SilkSpool.chunkDistance_x * (Mathf.Max(max, 9) - 1) + 0.15f;
+			float x = p1SilkSpool.firstChunk_x + p1SilkSpool.chunkDistance_x * (Mathf.Max(basic, 9) - 1) + 0.15f;
 			if (capR != null) capR.localPosition = new Vector3(x, capR.localPosition.y, capR.localPosition.z);
 			if (capRAnchored != null) capRAnchored.localPosition = new Vector3(x, capRAnchored.localPosition.y, capRAnchored.localPosition.z);
 			if (seg1 != null) seg1.localScale = new Vector3(x, seg1.localScale.y, seg1.localScale.z);
@@ -716,7 +848,8 @@ internal static class HudSpool
 		{
 			chunks[i].transform.localPosition = ChunkSpot(i);
 			chunks[i].transform.localScale = chunkScale;
-			AnimateChunk(i, chunks[i], i < silk);
+			// The first threads glow while there is enough silk to bind (SilkSpool.ChangeSilk).
+			AnimateChunk(i, chunks[i], i < silk, silk >= BindCost && i < BindCost);
 		}
 
 		if (frame != null && crestId != lastCrest)
@@ -746,6 +879,7 @@ internal static class HudSpool
 			ShowTool(i, icon, empty, n > 0 && n - 1 < list.Count ? list[n - 1] : null);
 		}
 		Sync();
+		ApplyOwnSpoolParts(ext, basic);
 		SyncSlots();
 		for (int i = 0; i < toolIcons.Count; i++)
 		{
@@ -804,6 +938,23 @@ internal static class HudSpool
 			if (t != null) ownPosition.Add(t);
 		}
 		if (frame != null) ownSprite.Add(frame);
+
+		// P2's own extender piece and bind notch (see ReadSpoolState).
+		Type cb = AccessTools.TypeByName("SilksongCoop.CoopBuild");
+		pushScope = AccessTools.Method(cb, "PushScope");
+		popScope = AccessTools.Method(cb, "PopScope");
+		p1CapRAnchored = (Transform)AccessTools.Field(typeof(SilkSpool), "capRAnchored").GetValue(p1SilkSpool);
+		p1ExtTool = p1Spool.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "Extender Tool");
+		p1ExtSprite = p1ExtTool != null ? p1ExtTool.Find("Extender Sprite") : null;
+		extTool = p1ExtTool != null ? Find(spool, PathFrom(p1Spool, p1ExtTool)) : null;
+		extSprite = extTool != null ? extTool.Find("Extender Sprite") : null;
+		var p1Notch = AccessTools.Field(typeof(SilkSpool), "bindNotch").GetValue(p1SilkSpool) as GameObject;
+		notch = p1Notch != null ? Find(spool, PathFrom(p1Spool, p1Notch.transform)) : null;
+		foreach (Transform t in new[] { extTool, extSprite, notch })
+		{
+			if (t != null) ownAll.Add(t);
+		}
+		Plugin.Log.LogInfo($"[HUD spool] P2's own spool parts: extender {(extSprite != null ? "found" : "not found")}, bind notch {(notch != null ? "found" : "not found")}, scope read {(pushScope != null && popScope != null ? "ok" : "unavailable")}");
 
 		// Silk chunk template: a copy of one of P1's chunks (children of chunkParent that have a SilkChunk), else
 		// the prefab. Only real chunks are removed from the copy; other children (caps, rod...) stay.
@@ -982,6 +1133,10 @@ internal static class HudSpool
 			if (o == null || c == null)
 			{
 				pairs.RemoveAt(i);
+				continue;
+			}
+			if (ownAll.Contains(c))
+			{
 				continue;
 			}
 			if (o.parent != null && UnderMaggots(o.parent))
