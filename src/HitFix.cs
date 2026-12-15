@@ -273,8 +273,12 @@ internal static class HitFixPatch
 			// Only one in the sand: that one. Both or neither: the one closer to the worm (by 1 unit or more).
 			bool wrongSink = hazardType == HazardType.SINK
 				&& ((!sandThis && sandOther) || (sandThis == sandOther && wormOther + 1f < wormThis));
+			// Direct hits (DamageHeroDirectly: steam, fog, some slashes) always land on P1. If P1 isn't touching the
+			// source and P2 is clearly nearer (1 unit or more), it was P2's.
+			bool wrongDirect = DirectHitMark.Depth > 0 && !isP2 && go != null && hazardType != HazardType.SINK
+				&& gapThis > 0.5f && gapOther + 1f < gapThis;
 			// The mod enters P2 context for every hit on P2 before this runs, so the context only matters for P1.
-			bool wrong = Enabled.Value && (isP2 || !context) && otherOk && (wrongEnemy || wrongSink);
+			bool wrong = Enabled.Value && (isP2 || !context) && otherOk && (wrongEnemy || wrongSink || wrongDirect);
 			if (!isP2 && !wrong && hazardType != HazardType.SINK
 				&& (!p1HitLog.TryGetValue(src, out float nextLog) || Time.unscaledTime >= nextLog))
 			{
@@ -293,7 +297,7 @@ internal static class HitFixPatch
 				Plugin.Log.LogInfo($"[Hit] P1 TakeDamage {damageAmount} from '{src}' ({hazardType}); gap P1 {gapThis:F2}, P2 {gapOther:F2}; P2 context {context}; P1 can take damage {__instance.CanTakeDamage()}; via {string.Join(" < ", frames)}");
 			}
 			if (wrong || hazardType == HazardType.SINK)
-			Plugin.Log.LogInfo($"[Hit] {who} TakeDamage {damageAmount} from '{src}' ({hazardType}); gap {who} {gapThis:F2}, other {gapOther:F2}; in sand {who} {sandThis}, other {sandOther}; worm gap {who} {wormThis:F1} ('{nearThis}'), other {wormOther:F1} ('{nearOther}'); P2 context {context}" + (wrong ? " -> WRONG PLAYER, giving it to " + (isP2 ? "P1" : "P2") : ""));
+			Plugin.Log.LogInfo($"[Hit] {who} TakeDamage {damageAmount} from '{src}' ({hazardType}); gap {who} {gapThis:F2}, other {gapOther:F2}; in sand {who} {sandThis}, other {sandOther}; worm gap {who} {wormThis:F1} ('{nearThis}'), other {wormOther:F1} ('{nearOther}'); P2 context {context}" + (wrong ? " -> WRONG PLAYER" + (wrongDirect ? " (direct hit)" : "") + ", giving it to " + (isP2 ? "P1" : "P2") : ""));
 			if (!wrong)
 			{
 				return true;

@@ -16,7 +16,7 @@ using UnityEngine;
 
 namespace SilksongCoopCamera;
 
-[BepInPlugin("silksongcoop.camera.lookahead", "Silksong Coop Fixes (camera look-ahead, P2 build save, quicksand)", "0.2.9")]
+[BepInPlugin("silksongcoop.camera.lookahead", "Silksong Coop Fixes (camera look-ahead, P2 build save, quicksand)", "0.3.0")]
 [BepInDependency("silksongcoop")]
 public class Plugin : BaseUnityPlugin
 {
@@ -123,6 +123,7 @@ public class Plugin : BaseUnityPlugin
 		}
 		Run("Rescue", Rescue.Tick);
 		Run("Hit", HitFixPatch.TickFree);
+		Run("Wound fix", WoundUnstick.Tick);
 		Run("Bell ride", BellRider.Tick);
 		Run("Float fix", FloatFix.Tick);
 		Run("Inventory fix", P2MapShortcutPatch.Tick);
