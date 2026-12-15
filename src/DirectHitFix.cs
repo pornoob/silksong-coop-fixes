@@ -177,3 +177,144 @@ internal static class WoundUnstick
 		});
 	}
 }
+
+// Multi-hit attacks (whips etc.: FSM 'hornet_multi_wounder' on the enemy's hitbox children). The hitbox's trigger
+// reacts to any Hero Box but sends the wound to the PlayMaker global 'Hero', which the mod points at the enemy's
+// current target, not at whoever touched it (Song_20: whip aimed at P1, P2 touched it, P1 got the wound). Here the
+// trigger runs in the toucher's context, and the enemy's target is set to the toucher first.
+[HarmonyPatch]
+internal static class MultiWoundToucher
+{
+	private static bool inner;
+	private static MethodInfo forceTarget, targetOf;
+
+	private static IEnumerable<MethodBase> TargetMethods()
+	{
+		Type t = AccessTools.TypeByName("HutongGames.PlayMaker.Actions.Trigger2dEventLayer");
+		forceTarget = AccessTools.Method(AccessTools.TypeByName("SilksongCoop.CoopTargeting"), "ForceTarget");
+		targetOf = AccessTools.Method(AccessTools.TypeByName("SilksongCoop.CoopTargeting"), "TargetOf");
+		foreach (string n in new[] { "DoTriggerEnter2D", "DoTriggerStay2D" })
+		{
+			MethodInfo m = t != null ? AccessTools.DeclaredMethod(t, n) : null;
+			if (m != null) yield return m;
+		}
+	}
+
+	// True if a hero's Hero Box (layer 20) overlaps one of the hitbox's enabled colliders.
+	private static bool Touches(GameObject hitbox, HeroController h)
+	{
+		if (hitbox == null)
+		{
+			return false;
+		}
+		Collider2D[] own = hitbox.GetComponents<Collider2D>();
+		foreach (Collider2D box in h.GetComponentsInChildren<Collider2D>())
+		{
+			if (box == null || !box.enabled || box.gameObject.layer != 20)
+			{
+				continue;
+			}
+			foreach (Collider2D c in own)
+			{
+				if (c == null || !c.enabled)
+				{
+					continue;
+				}
+				// An invalid result (a collider without shapes) reads as distance 0: it must not count as touching.
+				ColliderDistance2D d = box.Distance(c);
+				if (c.IsTouching(box) || (d.isValid && d.distance <= 0f))
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	private static bool Prefix(HutongGames.PlayMaker.FsmStateAction __instance, Collider2D collisionInfo, MethodBase __originalMethod)
+	{
+		if (inner || collisionInfo == null)
+		{
+			return true;
+		}
+		try
+		{
+			if (__instance.Fsm == null || __instance.Fsm.Name != "hornet_multi_wounder" || collisionInfo.gameObject.layer != 20
+				|| !Coop.Bind() || !Coop.P2Exists())
+			{
+				return true;
+			}
+			HeroController hero = collisionInfo.GetComponentInParent<HeroController>();
+			HeroController p2 = Coop.P2Hero();
+			if (hero == null || p2 == null || !hero.gameObject.activeInHierarchy || hero.cState.dead || hero.cState.hazardDeath)
+			{
+				return true;
+			}
+			HeroController toucher = hero;
+			HutongGames.PlayMaker.Fsm fsm = __instance.Fsm;
+			// Retarget only when the enemy isn't on the toucher already (stay fires every physics frame).
+			HeroController target = targetOf?.Invoke(null, new object[] { fsm }) as HeroController;
+			// Both inside the hitbox: the enemy keeps its current target, and the touch runs as the target (the
+			// plain game path would send her the wound but check P1's invincibility and parry whoever she is).
+			if (target != null && target != hero && target.gameObject.activeInHierarchy && !target.cState.dead
+				&& !target.cState.hazardDeath && Touches(fsm.GameObject, target))
+			{
+				hero = target;
+			}
+			if (target != hero)
+			{
+				forceTarget?.Invoke(null, new object[] { fsm, hero, "touched the multi-hit trigger" });
+			}
+			string before = fsm.ActiveStateName;
+			inner = true;
+			try
+			{
+				Coop.RunAs(hero, () => ((MethodInfo)__originalMethod).Invoke(__instance, new object[] { collisionInfo }));
+			}
+			catch (TargetInvocationException e)
+			{
+				Plugin.Log.LogWarning("[Wound] multi-hit trigger threw: " + (e.InnerException ?? e));
+			}
+			finally
+			{
+				inner = false;
+			}
+			// Logged only when the touch did something (the FSM left 'Idle'): once per hit, never per stay frame.
+			if (fsm.ActiveStateName != before)
+			{
+				string was = target == null ? "none" : target == p2 ? "P2" : "P1";
+				string by = toucher == p2 ? "P2" : "P1";
+				string ranAs = hero == toucher ? "her" : "the target (both inside the hitbox)";
+				Plugin.Log.LogInfo($"[Wound] '{fsm.GameObjectName}' touched by {by} ({__originalMethod.Name}), enemy target was {was}; ran as {ranAs}: '{before}' -> '{fsm.ActiveStateName}'");
+				// A zone hit that caught both: the wounded one got the full wound; the other one, inside the hitbox
+				// too, takes a normal hit of 1. The enemy's target doesn't change.
+				HeroController other = hero == p2 ? Coop.P1Hero() : p2;
+				// Only on 'Hit' (the wound event was sent): not on a parry, a bell bind hit or the steam/hazard variant,
+				// which deals its own damage 0.3 s later.
+				if (fsm.ActiveStateName == "Hit" && other != null && other != hero && other.gameObject.activeInHierarchy
+					&& !other.cState.dead && !other.cState.hazardDeath && Touches(fsm.GameObject, other))
+				{
+					GameObject src = fsm.GameObject;
+					CollisionSide side = src.transform.position.x > other.transform.position.x ? CollisionSide.right : CollisionSide.left;
+					Plugin.Log.LogInfo($"[Wound] '{fsm.GameObjectName}' caught both: {(other == p2 ? "P2" : "P1")} takes a hit of 1 too");
+					try
+					{
+						Coop.RunAs(other, () => other.TakeDamage(src, side, 1, HazardType.ENEMY));
+					}
+					catch (Exception e)
+					{
+						// The trigger already ran: never fall through to the outer catch, which would run it again.
+						Plugin.Log.LogWarning("[Wound] second hit failed: " + e);
+					}
+				}
+			}
+			return false;
+		}
+		catch (Exception e)
+		{
+			inner = false;
+			Plugin.Log.LogWarning("[Wound] toucher check failed, left as is: " + e.Message);
+			return true;
+		}
+	}
+}
