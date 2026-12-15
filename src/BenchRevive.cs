@@ -27,6 +27,8 @@ internal static class BenchRevivePatch
 	private static MethodInfo revive;
 	private static Func<float> invuln;
 	private static MethodInfo isBench;
+	private static MethodInfo whyCantSit, sit;
+	private static FieldInfo separateBenches;
 
 	private static MethodBase TargetMethod()
 	{
@@ -44,15 +46,79 @@ internal static class BenchRevivePatch
 		// The mod's own bench test ("Bench Control" FSM up to 4 parents, or RestBenchHelper): Belltown's bench has
 		// no RestBench component near its interactable, so the RestBench lookup missed it.
 		isBench = AccessTools.Method(AccessTools.TypeByName("SilksongCoop.CoopBench"), "IsBench");
+		whyCantSit = AccessTools.Method(AccessTools.TypeByName("SilksongCoop.CoopBench"), "WhyCantSit");
+		sit = AccessTools.Method(AccessTools.TypeByName("SilksongCoop.CoopBench"), "Sit");
+		separateBenches = AccessTools.Field(AccessTools.TypeByName("SilksongCoop.CoopConfig"), "SeparateBenches");
 		return AccessTools.Method(p1DownType, "Tick");
 	}
 
-	private static void Postfix()
+	private static void Prefix(out bool __state)
+	{
+		__state = false;
+		try { __state = down(); } catch (Exception) { }
+	}
+
+	// Sits P2 at the bench with the press that revived P1, as at any bench: the mod refused the sit earlier in the
+	// frame because P1 was still down. Same checks as the mod's own path (CoopInteract.Tick -> CoopBench.Sit).
+	private static void SitAfterRevive(Component bench)
+	{
+		try
+		{
+			if (whyCantSit == null || sit == null || !(bench is InteractableBase ib))
+			{
+				return;
+			}
+			string why = null;
+			if (separateBenches?.GetValue(null) is BepInEx.Configuration.ConfigEntry<bool> sep && !sep.Value)
+			{
+				why = "SeparateBenches is off (shared sit)";
+			}
+			else if (isBench == null || !(bool)isBench.Invoke(null, new object[] { ib }))
+			{
+				why = "the mod doesn't see it as a bench";
+			}
+			else if (!ib.isActiveAndEnabled || ib.IsDisabled || ib.IsBlocked)
+			{
+				why = "the bench can't be used now";
+			}
+			else
+			{
+				why = (string)whyCantSit.Invoke(null, null);
+			}
+			if (why == null)
+			{
+				sit.Invoke(null, new object[] { ib });
+			}
+			else
+			{
+				Plugin.Log.LogInfo("[Bench revive] P2 doesn't sit after the revive: " + why);
+			}
+		}
+		catch (Exception e)
+		{
+			Plugin.Log.LogWarning("[Bench revive] sitting P2 after the revive failed: " + e);
+		}
+	}
+
+	private static void Postfix(bool __state)
 	{
 		try
 		{
 			if (!down())
 			{
+				// The mod's own bench revive (P2 near the bench's pivot) ran inside this Tick: same press, P2 sits too.
+				HeroActions pa = __state ? p2Actions() : null;
+				if (pa != null && pa.Up.WasPressed)
+				{
+					foreach (object o in (IEnumerable)inside.GetValue(null))
+					{
+						if (o is InteractableBase ib && isBench != null && (bool)isBench.Invoke(null, new object[] { ib }))
+						{
+							SitAfterRevive(ib);
+							break;
+						}
+					}
+				}
 				return;
 			}
 			HeroActions a = p2Actions();
@@ -102,6 +168,7 @@ internal static class BenchRevivePatch
 			setP2Health(int.MaxValue, "P2 rested at a bench");
 			revive.Invoke(null, new object[] { p1, at, int.MaxValue, invuln(), "P2 rested at a bench" });
 			Plugin.Log.LogInfo($"[Bench revive] P2 pressed Up inside bench '{bench.name}' while P1 was down: P1 back next to P2 at {at} ({args[3]})");
+			SitAfterRevive(bench);
 		}
 		catch (Exception e)
 		{
