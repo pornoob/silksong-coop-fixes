@@ -16,9 +16,8 @@ using UnityEngine;
 
 namespace SilksongCoopCamera;
 
-[BepInPlugin("silksongcoop.camera.lookahead", "Silksong Coop Fixes", "0.3.4")]
+[BepInPlugin("silksongcoop.camera.lookahead", "Silksong Coop Fixes", "0.3.5")]
 [BepInDependency("silksongcoop")]
-[BepInDependency("com.silksong.modmenu", BepInDependency.DependencyFlags.SoftDependency)] // so ModMenuPadPatch finds it
 public class Plugin : BaseUnityPlugin
 {
 	internal static BepInEx.Logging.ManualLogSource Log;
@@ -135,7 +134,6 @@ public class Plugin : BaseUnityPlugin
 		Run("Map fix", MapFix.Tick);
 		Run("Spa fix", SpaFix.Tick);
 		Run("P2 smooth", P2Smooth.Tick);
-		Run("Mod options", ModOptionsSlot.Tick);
 		if (Input.GetKeyDown(KeyCode.F5))
 		{
 			Config.Reload();
