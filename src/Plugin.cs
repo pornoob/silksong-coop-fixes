@@ -16,8 +16,9 @@ using UnityEngine;
 
 namespace SilksongCoopCamera;
 
-[BepInPlugin("silksongcoop.camera.lookahead", "Silksong Coop Fixes (camera look-ahead, P2 build save, quicksand)", "0.3.3")]
+[BepInPlugin("silksongcoop.camera.lookahead", "Silksong Coop Fixes", "0.3.4")]
 [BepInDependency("silksongcoop")]
+[BepInDependency("com.silksong.modmenu", BepInDependency.DependencyFlags.SoftDependency)] // so ModMenuPadPatch finds it
 public class Plugin : BaseUnityPlugin
 {
 	internal static BepInEx.Logging.ManualLogSource Log;
@@ -44,6 +45,8 @@ public class Plugin : BaseUnityPlugin
 		Rescue.Seconds = Config.Bind("Camera", "OffscreenRescueSeconds", 4f, new ConfigDescription("Seconds P2 may stay off-screen before being brought to P1.", new AcceptableValueRange<float>(1f, 30f)));
 		Rescue.Init();
 		CameraFocusButton = Config.Bind("Camera", "FocusButton", true, "A player clicks both sticks together (L3+R3) and the camera follows only her (normal zoom, no leash); click again, or the other player clicks hers, to change it.");
+		TowerZoom.Enabled = Config.Bind("Camera", "TowerZoom", true, "In a narrow tall room (a tower about one screen wide) the shared camera may zoom out by the room's height, kept centred on its width (a little of what lies beside the tower shows). Off: the mod's cap by the narrower side (no zoom in towers).");
+		TowerZoom.MaxTower = Config.Bind("Camera", "TowerMaxZoom", 1.8f, new ConfigDescription("Zoom cap in narrow tall rooms when TowerZoom is on (the mod's MaxZoom still applies).", new AcceptableValueRange<float>(1f, 2.4f)));
 		HudSpool.OrbFollowsP2 = Config.Bind("HUD", "BindOrbFollowsP2Silk", true, "P2's binding circle shows P2's silk (white when P2 can bind). Off: it copies P1's circle live, as before 0.2.0.");
 		HitFixPatch.Enabled = Config.Bind("Combat", "FixWrongPlayerHits", true, "An enemy hit that reaches a player who isn't touching the attack, while the other player is, goes to the other player.");
 		bool camera = Box.Init();
@@ -74,6 +77,7 @@ public class Plugin : BaseUnityPlugin
 	private void LateUpdate()
 	{
 		HudClone.LateTick();
+		Run("P2 light", P2Light.LateTick);
 	}
 
 	private static readonly System.Collections.Generic.Dictionary<string, float> nextTickLog = new System.Collections.Generic.Dictionary<string, float>();
@@ -130,6 +134,8 @@ public class Plugin : BaseUnityPlugin
 		Run("Inventory fix", P2MapShortcutPatch.Tick);
 		Run("Map fix", MapFix.Tick);
 		Run("Spa fix", SpaFix.Tick);
+		Run("P2 smooth", P2Smooth.Tick);
+		Run("Mod options", ModOptionsSlot.Tick);
 		if (Input.GetKeyDown(KeyCode.F5))
 		{
 			Config.Reload();

@@ -44,9 +44,24 @@ internal static class WormContextPatch
 		p2Hero = AccessTools.MethodDelegate<Func<HeroController>>(AccessTools.PropertyGetter(pt, "Hero"));
 		p1Down = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(AccessTools.TypeByName("SilksongCoop.CoopP1Down"), "Down"));
 		p1Of = AccessTools.MethodDelegate<Func<HeroController>>(AccessTools.PropertyGetter(ctx, "P1"));
+		// The caches hold every FSM seen; empty them whenever a scene goes away, or they keep every room's FSMs
+		// (and all they reference) alive for the whole session: a growing heap and ever longer GC pauses.
+		UnityEngine.SceneManagement.SceneManager.sceneUnloaded -= ClearCaches;
+		UnityEngine.SceneManagement.SceneManager.sceneUnloaded += ClearCaches;
 		foreach (string m in new[] { "OnEnter", "OnUpdate", "OnFixedUpdate", "OnLateUpdate", "OnExit" })
 		{
 			yield return AccessTools.Method(typeof(FsmState), m);
+		}
+	}
+
+	private static void ClearCaches(UnityEngine.SceneManagement.Scene _)
+	{
+		worms.Clear();
+		notWorms.Clear();
+		// keep the 6 s hold of live worms (an additive sub-scene can unload mid-grab); drop destroyed ones
+		foreach (Transform k in new List<Transform>(choices.Keys))
+		{
+			if (k == null) choices.Remove(k);
 		}
 	}
 

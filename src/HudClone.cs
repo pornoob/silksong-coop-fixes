@@ -29,6 +29,9 @@ internal static class HudClone
 	private static BindOrbHudFrame p1Frame;
 	private static tk2dBaseSprite p1FrameSprite;
 	private static int fullMaskId = -1;
+	// P1's masks by index ("Health 1", "Health 2"...), to show P2's masks with P1's live resting look.
+	private static readonly List<tk2dBaseSprite> p1Masks = new List<tk2dBaseSprite>();
+	private static readonly List<tk2dSprite> maskIdle = new List<tk2dSprite>();
 
 	private static Func<bool> visible;
 	private static Func<int> maxHealth, p2Health, p2Blue;
@@ -93,8 +96,10 @@ internal static class HudClone
 			root = null;
 			frame = null;
 			masks.Clear();
+			maskIdle.Clear();
 			frameCrest = null;
 		}
+		p1Masks.Clear();
 		if (Time.unscaledTime < nextLookup)
 		{
 			return false;
@@ -118,6 +123,22 @@ internal static class HudClone
 		{
 			fullMaskId = p1Mask.spriteId;
 		}
+		// The other masks are clones of a hidden "Health 2+" template (InstantiateOnAwake, made once with a fixed
+		// count), so they are found by their health_display FSM and ordered by its "Health Number".
+		if (p1Mask.transform.parent != null)
+		{
+			var found = new List<(int n, tk2dBaseSprite tk)>();
+			foreach (Transform t in p1Mask.transform.parent)
+			{
+				var tk = t.GetComponent<tk2dBaseSprite>();
+				if (tk == null || !t.gameObject.activeSelf) continue;
+				var fsm = FSMUtility.LocateFSM(t.gameObject, "health_display");
+				var num = fsm != null ? fsm.FsmVariables.FindFsmInt("Health Number") : null;
+				if (num != null) found.Add((num.Value, tk));
+			}
+			foreach (var f in found.OrderBy(f => f.n)) p1Masks.Add(f.tk);
+		}
+		Plugin.Log.LogInfo($"[HUD clone] P1's masks found: {p1Masks.Count}");
 		DumpHud(p1Mask.transform);
 		Plugin.Log.LogInfo($"[HUD clone] templates: mask '{p1Mask.name}' sprite {fullMaskId} layer {p1Mask.gameObject.layer}, frame '{p1Frame.name}'");
 		return true;
@@ -178,7 +199,31 @@ internal static class HudClone
 			s.transform.localScale = p1Mask.transform.lossyScale;
 			bool isBlue = i >= max;
 			bool full = isBlue || i < health;
-			s.color = isBlue ? new Color(0.45f, 0.75f, 1f, 1f) : full ? Color.white : new Color(0.35f, 0.35f, 0.35f, 0.55f);
+			tk2dBaseSprite look = isBlue ? null : P1MaskLook(full);
+			MaskLook cached = full ? restFull : restEmpty;
+			if (look != null)
+			{
+				Mirror(s, look);
+				s.color = Color.white;
+				MirrorIdle(i, s, look);
+			}
+			else if (!isBlue && cached.Coll != null)
+			{
+				// P1 shows no such mask at rest right now: its last resting look.
+				if (s.Collection != cached.Coll || s.spriteId != cached.Id) s.SetSprite(cached.Coll, cached.Id);
+				var r = s.GetComponent<Renderer>();
+				if (r != null && !r.enabled) r.enabled = true;
+				s.color = Color.white;
+				MirrorIdle(i, s, null);
+			}
+			else
+			{
+				if (s.Collection != p1Mask.Collection || s.spriteId != fullMaskId) s.SetSprite(p1Mask.Collection, fullMaskId);
+				var r = s.GetComponent<Renderer>();
+				if (r != null && !r.enabled) r.enabled = true;
+				s.color = isBlue ? new Color(0.45f, 0.75f, 1f, 1f) : full ? Color.white : new Color(0.35f, 0.35f, 0.35f, 0.55f);
+				MirrorIdle(i, s, null);
+			}
 		}
 
 		// Frame: P2's crest idle frame, placed like P1's frame relative to P1's first mask.
@@ -204,6 +249,100 @@ internal static class HudClone
 		HudSpool.Tick(firstMask - p1Mask.transform.position, crestId, p1Frame);
 		frame.gameObject.SetActive(!HudSpool.Active);
 		return true;
+	}
+
+	private struct MaskLook
+	{
+		public tk2dSpriteCollectionData Coll;
+		public int Id;
+	}
+
+	private static MaskLook restFull, restEmpty;
+	private static int lastP1Health = -1, prevP1Health = -1;
+	private static float p1HealthChanged;
+
+	// A P1 mask showing the wanted state at rest, also remembered for when P1 has none: full = P1's first mask, empty
+	// = P1's last empty mask (not the one that just broke: it is playing its break animation). Null if none now.
+	private static tk2dBaseSprite P1MaskLook(bool full)
+	{
+		var pd = PlayerData.instance;
+		if (pd == null || p1Masks.Count == 0) return null;
+		int p1Health = pd.health;
+		if (p1Health != lastP1Health)
+		{
+			prevP1Health = lastP1Health;
+			lastP1Health = p1Health;
+			p1HealthChanged = Time.unscaledTime;
+		}
+		bool settling = Time.unscaledTime - p1HealthChanged < 1f;
+		tk2dBaseSprite m = null;
+		if (full)
+		{
+			if (p1Health >= 1 && p1Masks[0] != null && p1Masks[0].gameObject.activeInHierarchy) m = p1Masks[0];
+		}
+		else
+		{
+			for (int k = Mathf.Min(p1Masks.Count, pd.maxHealth) - 1; k >= Mathf.Max(0, p1Health); k--)
+			{
+				if (settling && k >= p1Health && k < prevP1Health) continue; // breaking right now
+				var c = p1Masks[k];
+				if (c != null && c.gameObject.activeInHierarchy) { m = c; break; }
+			}
+		}
+		if (m == null || !Visible(m)) return null;
+		if (!settling)
+		{
+			var look = new MaskLook { Coll = m.Collection, Id = m.spriteId };
+			if (full) restFull = look; else restEmpty = look;
+		}
+		return m;
+	}
+
+	// Drawn by its own renderer or by its "Idle" layer; other layers (hive, frost...) aren't mirrored.
+	private static bool Visible(tk2dBaseSprite m)
+	{
+		var r = m.GetComponent<Renderer>();
+		if (r != null && r.enabled) return true;
+		Transform idle = m.transform.Find("Idle");
+		var ir = idle != null && idle.gameObject.activeSelf ? idle.GetComponent<Renderer>() : null;
+		return ir != null && ir.enabled;
+	}
+
+	private static void Mirror(tk2dBaseSprite dst, tk2dBaseSprite src)
+	{
+		if (dst.Collection != src.Collection || dst.spriteId != src.spriteId)
+		{
+			dst.SetSprite(src.Collection, src.spriteId);
+		}
+		var sr = src.GetComponent<Renderer>();
+		var dr = dst.GetComponent<Renderer>();
+		if (sr != null && dr != null && dr.enabled != sr.enabled) dr.enabled = sr.enabled;
+	}
+
+	// The mask's "Idle" child (its own animated layer in P1's HUD), mirrored onto P2's mask i.
+	private static void MirrorIdle(int i, tk2dSprite s, tk2dBaseSprite look)
+	{
+		Transform srcT = look != null ? look.transform.Find("Idle") : null;
+		var src = srcT != null ? srcT.GetComponent<tk2dBaseSprite>() : null;
+		while (maskIdle.Count <= i) maskIdle.Add(null);
+		tk2dSprite d = maskIdle[i];
+		if (src == null || !srcT.gameObject.activeSelf)
+		{
+			if (d != null && d.gameObject.activeSelf) d.gameObject.SetActive(false);
+			return;
+		}
+		if (d == null)
+		{
+			d = NewSprite("Idle", src, src.Collection, src.spriteId);
+			d.transform.SetParent(s.transform, false);
+			maskIdle[i] = d;
+		}
+		if (!d.gameObject.activeSelf) d.gameObject.SetActive(true);
+		d.transform.localPosition = srcT.localPosition;
+		d.transform.localScale = srcT.localScale;
+		d.transform.localRotation = srcT.localRotation;
+		Mirror(d, src);
+		d.color = src.color;
 	}
 
 	// One-time dump of P1's HUD (Hud Canvas) for building the spool and tools: names, components, sprites,

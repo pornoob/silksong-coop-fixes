@@ -484,6 +484,8 @@ internal static class HudFramePatch
 			(GlobalSettings.Gameplay.WitchCrest, "witchFrameAnims"),
 			(GlobalSettings.Gameplay.ToolmasterCrest, "toolmasterFrameAnims"),
 			(GlobalSettings.Gameplay.SpellCrest, "spellFrameAnims"),
+			(GlobalSettings.Gameplay.SeafarerV1Crest, "seafarerV1FrameAnims"),
+			(GlobalSettings.Gameplay.SeafarerV2Crest, "seafarerV2FrameAnims"),
 		};
 		foreach (var (crest, field) in map)
 		{

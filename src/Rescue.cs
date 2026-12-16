@@ -94,6 +94,20 @@ internal static class Rescue
 			offscreen = 0f;
 			return;
 		}
+		// Looking up/down moves the camera ~6 units: pause the count like the mod's leash does, but at most 8 s
+		// (a look flag could stay stuck, and P2 must not be left stranded).
+		if (Looking(p1.cState) || Looking(p2.cState))
+		{
+			lookWait += Time.unscaledDeltaTime;
+			if (lookWait < 8f)
+			{
+				return;
+			}
+		}
+		else
+		{
+			lookWait = 0f;
+		}
 		Vector3 v = gc.mainCamera.WorldToViewportPoint(p2.transform.position);
 		bool out_ = v.x < -0.05f || v.x > 1.05f || v.y < -0.05f || v.y > 1.05f;
 		if (!out_)
@@ -112,6 +126,10 @@ internal static class Rescue
 		cooldownUntil = Time.unscaledTime + 3f;
 		teleport(true);
 	}
+
+	private static float lookWait;
+
+	private static bool Looking(HeroControllerStates s) => s.lookingUp || s.lookingDown || s.lookingUpRing || s.lookingDownRing;
 
 	// A hazard death (P2's especially: the mod brings P2 back itself) can leave the camera FROZEN for good;
 	// the mod's RestoreCamera only fixes FREE targets and LOCKED without a zone. Unfreeze it when nobody is

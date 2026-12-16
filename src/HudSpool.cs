@@ -753,6 +753,7 @@ internal static class HudSpool
 		root = holder = null;
 		spool = tools = null;
 		chunkParent = capR = capRAnchored = seg1 = frame = null;
+		HudFrameP2.Detach();
 		chunkTemplate = null;
 		chunks.Clear();
 		toolIcons.Clear();
@@ -777,6 +778,7 @@ internal static class HudSpool
 
 	public static void Hide()
 	{
+		HudFrameP2.Snap();
 		if (root != null)
 		{
 			root.SetActive(false);
@@ -852,13 +854,20 @@ internal static class HudSpool
 			AnimateChunk(i, chunks[i], i < silk, silk >= BindCost && i < BindCost);
 		}
 
-		if (frame != null && crestId != lastCrest)
+		if (frame != null)
 		{
-			lastCrest = crestId;
-			var tk = frame.GetComponent<tk2dBaseSprite>();
-			if (tk != null && HudClone.IdleFrameFor(crestId, out tk2dSpriteCollectionData col, out int id))
+			if (HudFrameP2.Tick(crestId, silk, BindCost))
 			{
-				tk.SetSprite(col, id);
+				lastCrest = null; // animated: the still picture is set again if it ever takes over
+			}
+			else if (crestId != lastCrest)
+			{
+				lastCrest = crestId;
+				var tk = frame.GetComponent<tk2dBaseSprite>();
+				if (tk != null && HudClone.IdleFrameFor(crestId, out tk2dSpriteCollectionData col, out int id))
+				{
+					tk.SetSprite(col, id);
+				}
 			}
 		}
 
@@ -938,6 +947,7 @@ internal static class HudSpool
 			if (t != null) ownPosition.Add(t);
 		}
 		if (frame != null) ownSprite.Add(frame);
+		if (frame != null) HudFrameP2.Attach(frame, p1Frame, ownAll);
 
 		// P2's own extender piece and bind notch (see ReadSpoolState).
 		Type cb = AccessTools.TypeByName("SilksongCoop.CoopBuild");
@@ -1228,7 +1238,15 @@ internal static class HudSpool
 				{
 					ctk.SetSprite(otk.Collection, otk.spriteId);
 				}
-				if (ctk.color != otk.color)
+				if (c == frame && HudFrameP2.Ready)
+				{
+					// P2's own lifeblood tint (HudFrameP2); only P1's alpha, for the HUD fading in and out.
+					if (ctk.color.a != otk.color.a)
+					{
+						ctk.color = new Color(ctk.color.r, ctk.color.g, ctk.color.b, otk.color.a);
+					}
+				}
+				else if (ctk.color != otk.color)
 				{
 					ctk.color = otk.color;
 				}
