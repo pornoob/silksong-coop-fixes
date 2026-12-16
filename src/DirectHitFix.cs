@@ -136,6 +136,7 @@ internal static class CogP2Context
 internal static class WoundUnstick
 {
 	private static float stuckFor;
+	private static readonly List<PlayMakerFSM> fsms = new List<PlayMakerFSM>();
 
 	internal static void Tick()
 	{
@@ -148,13 +149,15 @@ internal static class WoundUnstick
 			return;
 		}
 		PlayMakerFSM roar = null;
-		foreach (PlayMakerFSM f in p2.GetComponents<PlayMakerFSM>())
+		p2.GetComponents(fsms); // into a reused list: GetComponents<T>() makes a new array every frame
+		foreach (PlayMakerFSM f in fsms)
 		{
 			if (f != null && f.FsmName == "Roar and Wound States")
 			{
 				roar = f;
 			}
 		}
+		fsms.Clear();
 		bool stuck = roar != null && roar.ActiveStateName == "Wound Start" && (p2.controlReqlinquished || !p2.acceptingInput);
 		stuckFor = stuck ? stuckFor + Time.deltaTime : 0f;
 		if (stuckFor < 3f)
@@ -163,6 +166,12 @@ internal static class WoundUnstick
 		}
 		stuckFor = 0f;
 		Plugin.Log.LogInfo("[Wound fix] P2 stuck 3s in 'Roar and Wound States: Wound Start' without control (a hit that never landed); giving control back");
+		Unstick(p2, roar);
+	}
+
+	// Its own method: a lambda in Tick capturing p2 and roar made the compiler allocate their closure on every Tick.
+	private static void Unstick(HeroController p2, PlayMakerFSM roar)
+	{
 		Coop.RunAs(p2, () =>
 		{
 			roar.SendEvent("FSM CANCEL");

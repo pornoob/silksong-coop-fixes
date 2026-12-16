@@ -32,12 +32,14 @@ internal static class HudClone
 	// P1's masks by index ("Health 1", "Health 2"...), to show P2's masks with P1's live resting look.
 	private static readonly List<tk2dBaseSprite> p1Masks = new List<tk2dBaseSprite>();
 	private static readonly List<tk2dSprite> maskIdle = new List<tk2dSprite>();
+	internal static string DiagCounts() => $"masks {masks.Count}, p1Masks {p1Masks.Count}, maskIdle {maskIdle.Count}";
 
 	private static Func<bool> visible;
 	private static Func<int> maxHealth, p2Health, p2Blue;
 	private static Func<bool> p2Down, showHud;
 	private static Func<float> hudScale;
-	private static System.Reflection.PropertyInfo p2Crest;
+	// CoopBuild.P2Crest is private: a compiled delegate (PropertyInfo.GetValue every frame went through reflection).
+	private static Func<string> p2Crest;
 
 	private static void Bind()
 	{
@@ -53,7 +55,7 @@ internal static class HudClone
 		var scale = (BepInEx.Configuration.ConfigEntry<float>)AccessTools.Field(cfg, "HudScale").GetValue(null);
 		showHud = () => show.Value;
 		hudScale = () => scale.Value;
-		p2Crest = AccessTools.Property(AccessTools.TypeByName("SilksongCoop.CoopBuild"), "P2Crest");
+		p2Crest = AccessTools.MethodDelegate<Func<string>>(AccessTools.PropertyGetter(AccessTools.TypeByName("SilksongCoop.CoopBuild"), "P2Crest"));
 	}
 
 	public static void LateTick()
@@ -146,7 +148,10 @@ internal static class HudClone
 
 	private static bool Update()
 	{
+		bool diag = AllocDiag.On;
+		AllocDiag.Mark am = diag ? AllocDiag.Begin() : default;
 		bool show = visible() && showHud() && FindTemplates() && p1Mask.gameObject.activeInHierarchy;
+		if (diag) AllocDiag.End("HudClone: templates", am);
 		if (!show)
 		{
 			if (root != null)
@@ -181,6 +186,7 @@ internal static class HudClone
 		OffsetY = Mathf.Max(0f, p1MaskY - (y0 + m / 2f));
 		y0 += OffsetY;
 
+		if (diag) am = AllocDiag.Begin();
 		while (masks.Count < slots)
 		{
 			masks.Add(NewSprite("P2 Mask " + (masks.Count + 1), p1Mask, p1Mask.Collection, fullMaskId));
@@ -210,11 +216,19 @@ internal static class HudClone
 			else if (!isBlue && cached.Coll != null)
 			{
 				// P1 shows no such mask at rest right now: its last resting look.
+				// The face of a full mask is drawn by its "Idle" layer: the remembered one, as a still image.
+				bool idleOk = cached.HasIdle && cached.IdleColl != null;
 				if (s.Collection != cached.Coll || s.spriteId != cached.Id) s.SetSprite(cached.Coll, cached.Id);
 				var r = s.GetComponent<Renderer>();
-				if (r != null && !r.enabled) r.enabled = true;
+				bool baseOn = !idleOk || cached.BaseOn;
+				if (r != null && r.enabled != baseOn) r.enabled = baseOn;
 				s.color = Color.white;
-				MirrorIdle(i, s, null);
+				ApplyIdle(i, s, in cached, idleOk);
+				if (full && !loggedRemembered)
+				{
+					loggedRemembered = true;
+					Plugin.Log.LogInfo($"[HUD clone] P2's full masks use P1's remembered look (P1 has none now): base '{SpriteName(cached.Coll, cached.Id)}', idle '{(idleOk ? SpriteName(cached.IdleColl, cached.IdleId) : "none")}'");
+				}
 			}
 			else
 			{
@@ -226,8 +240,14 @@ internal static class HudClone
 			}
 		}
 
+		if (diag)
+		{
+			AllocDiag.End("HudClone: masks", am);
+			am = AllocDiag.Begin();
+		}
+
 		// Frame: P2's crest idle frame, placed like P1's frame relative to P1's first mask.
-		string crestId = p2Crest.GetValue(null) as string;
+		string crestId = p2Crest();
 		if (frame == null)
 		{
 			frame = NewSprite("P2 Frame", p1FrameSprite, p1FrameSprite.Collection, p1FrameSprite.spriteId);
@@ -245,8 +265,14 @@ internal static class HudClone
 		Vector3 firstMask = ScreenToWorld(cam, x0 + m / 2f, y0 + m / 2f, depth);
 		frame.transform.position = firstMask + offset;
 		frame.transform.localScale = p1FrameSprite.transform.lossyScale;
+		if (diag)
+		{
+			AllocDiag.End("HudClone: frame", am);
+			am = AllocDiag.Begin();
+		}
 		// Spool (with its own copy of the frame) and tools, shifted like the masks.
 		HudSpool.Tick(firstMask - p1Mask.transform.position, crestId, p1Frame);
+		if (diag) AllocDiag.End("HudSpool", am);
 		frame.gameObject.SetActive(!HudSpool.Active);
 		return true;
 	}
@@ -255,9 +281,19 @@ internal static class HudClone
 	{
 		public tk2dSpriteCollectionData Coll;
 		public int Id;
+		public bool BaseOn; // the base sprite's renderer (the mask may be drawn by its Idle layer alone)
+		public bool HasIdle; // an active "Idle" layer, at rest:
+		public tk2dSpriteCollectionData IdleColl;
+		public int IdleId;
+		public Vector3 IdlePos, IdleScale;
+		public Quaternion IdleRot;
+		public Color IdleColor;
+		public bool IdleOn;
+		public int IdleSortLayer, IdleSortOrder;
 	}
 
 	private static MaskLook restFull, restEmpty;
+	private static bool loggedRemembered;
 	private static int lastP1Health = -1, prevP1Health = -1;
 	private static float p1HealthChanged;
 
@@ -293,6 +329,24 @@ internal static class HudClone
 		if (!settling)
 		{
 			var look = new MaskLook { Coll = m.Collection, Id = m.spriteId };
+			var r = m.GetComponent<Renderer>();
+			look.BaseOn = r == null || r.enabled;
+			Transform idleT = m.transform.Find("Idle");
+			var idle = idleT != null && idleT.gameObject.activeSelf ? idleT.GetComponent<tk2dBaseSprite>() : null;
+			if (idle != null && idle.Collection != null)
+			{
+				var ir = idle.GetComponent<Renderer>();
+				look.HasIdle = true;
+				look.IdleColl = idle.Collection;
+				look.IdleId = idle.spriteId;
+				look.IdlePos = idleT.localPosition;
+				look.IdleScale = idleT.localScale;
+				look.IdleRot = idleT.localRotation;
+				look.IdleColor = idle.color;
+				look.IdleOn = ir == null || ir.enabled;
+				look.IdleSortLayer = ir != null ? ir.sortingLayerID : 0;
+				look.IdleSortOrder = ir != null ? ir.sortingOrder : 0;
+			}
 			if (full) restFull = look; else restEmpty = look;
 		}
 		return m;
@@ -343,6 +397,45 @@ internal static class HudClone
 		d.transform.localRotation = srcT.localRotation;
 		Mirror(d, src);
 		d.color = src.color;
+	}
+
+	// P1's remembered "Idle" layer (still, no animation) on P2's mask i; hidden if there was none.
+	private static void ApplyIdle(int i, tk2dSprite s, in MaskLook look, bool idleOk)
+	{
+		while (maskIdle.Count <= i) maskIdle.Add(null);
+		tk2dSprite d = maskIdle[i];
+		if (!idleOk)
+		{
+			if (d != null && d.gameObject.activeSelf) d.gameObject.SetActive(false);
+			return;
+		}
+		if (d == null)
+		{
+			// P2's own mask as template (its layer); the sorting is P1's Idle layer's.
+			d = NewSprite("Idle", s, look.IdleColl, look.IdleId);
+			d.transform.SetParent(s.transform, false);
+			var nr = d.GetComponent<Renderer>();
+			if (nr != null)
+			{
+				nr.sortingLayerID = look.IdleSortLayer;
+				nr.sortingOrder = look.IdleSortOrder;
+			}
+			maskIdle[i] = d;
+		}
+		if (!d.gameObject.activeSelf) d.gameObject.SetActive(true);
+		d.transform.localPosition = look.IdlePos;
+		d.transform.localScale = look.IdleScale;
+		d.transform.localRotation = look.IdleRot;
+		if (d.Collection != look.IdleColl || d.spriteId != look.IdleId) d.SetSprite(look.IdleColl, look.IdleId);
+		var dr = d.GetComponent<Renderer>();
+		if (dr != null && dr.enabled != look.IdleOn) dr.enabled = look.IdleOn;
+		d.color = look.IdleColor;
+	}
+
+	private static string SpriteName(tk2dSpriteCollectionData col, int id)
+	{
+		var defs = col != null ? col.spriteDefinitions : null;
+		return defs != null && id >= 0 && id < defs.Length && defs[id] != null ? defs[id].name : "?";
 	}
 
 	// One-time dump of P1's HUD (Hud Canvas) for building the spool and tools: names, components, sprites,

@@ -109,6 +109,7 @@ internal static class FloatFix
 	}
 
 	private static readonly Dictionary<HeroController, Watch> watches = new Dictionary<HeroController, Watch>();
+	private static readonly List<PlayMakerFSM> fsms = new List<PlayMakerFSM>();
 
 	internal static System.Func<InputHandler> P2Input;
 	private static HeroWaterController fixedWater;
@@ -117,6 +118,7 @@ internal static class FloatFix
 	// swim states, animation and control loss land on P1 (floating/"swimming" in the air, both stuck). Point it at P2.
 	private static float nextWaterScan;
 	private static readonly HashSet<HeroWaterController> checkedWater = new HashSet<HeroWaterController>();
+	internal static string DiagCounts() => $"watches {watches.Count}, checkedWater {checkedWater.Count}";
 
 	// Every HeroWaterController must drive the hero it belongs to. Start() takes HeroController.instance, so P2's
 	// ended up driving P1: P2 touching water made P1 float/swim in the air without control. Repoint any that
@@ -186,13 +188,15 @@ internal static class FloatFix
 		CheckWater(h, who, w);
 		Diagnose(h, who, w);
 		PlayMakerFSM umbrella = null;
-		foreach (PlayMakerFSM f in h.GetComponents<PlayMakerFSM>())
+		h.GetComponents(fsms); // into a reused list: GetComponents<T>() makes a new array per hero per frame
+		foreach (PlayMakerFSM f in fsms)
 		{
 			if (f != null && f.FsmName == "Umbrella Float")
 			{
 				umbrella = f;
 			}
 		}
+		fsms.Clear();
 		string state = umbrella != null ? umbrella.ActiveStateName : "";
 		var rbv = h.GetComponent<Rigidbody2D>();
 		bool still = rbv == null || rbv.linearVelocity.sqrMagnitude < 0.25f;

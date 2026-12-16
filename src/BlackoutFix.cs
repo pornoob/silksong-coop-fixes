@@ -25,6 +25,7 @@ internal static class BlackoutFix
 	private static readonly List<SpriteRenderer> hidden = new List<SpriteRenderer>();
 	private static MethodInfo startFade;
 	private static readonly Dictionary<MaskerBlackout, Vector3> baseScale = new Dictionary<MaskerBlackout, Vector3>();
+	internal static string DiagCounts() => $"hidden {hidden.Count}, baseScale {baseScale.Count}";
 
 	private static IEnumerable<MethodBase> TargetMethods()
 	{

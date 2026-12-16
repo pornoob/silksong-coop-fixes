@@ -20,6 +20,27 @@ public class EarlySkip : BaseUnityPlugin
 	private void Awake()
 	{
 		log = Logger;
+		bool allocLog = StartupWatch.ConfigSaysOn();
+		if (allocLog)
+		{
+			AllocDiag.Startup("EarlySkip.Awake start", log);
+			StartupWatch.Begin(log);
+		}
+		try
+		{
+			AwakeCore();
+		}
+		finally
+		{
+			if (allocLog)
+			{
+				AllocDiag.Startup("EarlySkip.Awake end", log);
+			}
+		}
+	}
+
+	private void AwakeCore()
+	{
 		try
 		{
 			ParameterInfo[] die = AccessTools.Method(typeof(HeroController), "Die")?.GetParameters();

@@ -57,16 +57,23 @@ internal static class MapFix
 		Check(p2, "P2", p2in != null ? p2in.inputActions : null);
 	}
 
+	private static readonly List<PlayMakerFSM> fsms = new List<PlayMakerFSM>();
+
+	// Into a reused list: GetComponents<T>() makes a new array per hero per frame.
 	private static PlayMakerFSM MapFsm(HeroController h)
 	{
-		foreach (PlayMakerFSM f in h.GetComponents<PlayMakerFSM>())
+		h.GetComponents(fsms);
+		PlayMakerFSM found = null;
+		foreach (PlayMakerFSM f in fsms)
 		{
 			if (f != null && f.FsmName == "Map Control")
 			{
-				return f;
+				found = f;
+				break;
 			}
 		}
-		return null;
+		fsms.Clear();
+		return found;
 	}
 
 	private static void Dump(PlayMakerFSM f)
@@ -102,7 +109,8 @@ internal static class MapFix
 		// P2's never finishes) must end on their own, held or not.
 		const string start = "Reset Timer";
 		string st = f.ActiveStateName;
-		bool resting = string.IsNullOrEmpty(st) || st == "Inactive" || st == "Pause" || st == "Init" || st == "Reset Timer" || st == "No Inv" || st == "Photo Ready" || st == "Game Freeze" || st == "Unfreeze";
+		static bool Resting(string s) => string.IsNullOrEmpty(s) || s == "Inactive" || s == "Pause" || s == "Init" || s == "Reset Timer" || s == "No Inv" || s == "Photo Ready" || s == "Game Freeze" || s == "Unfreeze";
+		bool resting = Resting(st);
 		bool showing = st == "Open Map" || st == "Map Idle" || st == "Walk Left" || st == "Walk Right" || st == "Turn L?" || st == "Turn R?";
 		var gm = GameManager.instance;
 		bool frozen = gm.GameState != GlobalEnums.GameState.PLAYING || Time.timeScale <= Mathf.Epsilon || gm.isPaused;
@@ -113,10 +121,19 @@ internal static class MapFix
 		// Never reset the states that show the quick map (Open Map, Map Idle, walking with it): P2's button can't be
 		// read reliably from here, and resetting them skipped 'Close Map' so the simple map stayed open on screen.
 		bool holding = frozen || invOpen || showing;
-		if (st != lastState.GetValueOrDefault(h))
+		string prev = lastState.GetValueOrDefault(h);
+		if (st != prev)
 		{
 			lastState[h] = st;
-			Plugin.Log.LogDebug($"[Map fix] {who} 'Map Control' -> '{st}' (game {gm.GameState}, timeScale {Time.timeScale}, paused {gm.isPaused}, transitioning {h.cState.transitioning}, dead {h.cState.dead})");
+			string msg = $"[Map fix] {who} 'Map Control' '{prev}' -> '{st}' (game {gm.GameState}, timeScale {Time.timeScale}, paused {gm.isPaused}, transitioning {h.cState.transitioning}, dead {h.cState.dead}, focus {CameraFocus.Focus})";
+			if (!MapDiag.Wanted() || (resting && Resting(prev)))
+			{
+				Plugin.Log.LogDebug(msg);
+			}
+			else
+			{
+				Plugin.Log.LogInfo(msg);
+			}
 		}
 		if (!resting)
 		{

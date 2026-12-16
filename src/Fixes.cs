@@ -326,19 +326,31 @@ internal static class SafeSpot
 		Collider2D body = h != null ? h.GetComponent<Collider2D>() : null;
 		Vector2 offset = body != null ? (Vector2)(body.bounds.center - h.transform.position) : Vector2.zero;
 		Vector2 size = body != null ? (Vector2)body.bounds.size * 0.7f : new Vector2(0.4f, 0.9f);
-		foreach (Collider2D c in Physics2D.OverlapBoxAll((Vector2)pos + offset, size, 0f, terrainMask))
+		// Into a reused list (OverlapBoxAll made a new array per call; this runs for both players every frame). Same
+		// query: terrain layer, any depth; triggers are left out here instead of below.
+		var filter = new ContactFilter2D();
+		filter.SetLayerMask(terrainMask);
+		filter.useTriggers = false;
+		Physics2D.OverlapBox((Vector2)pos + offset, size, 0f, filter, overlaps);
+		bool solid = false;
+		foreach (Collider2D c in overlaps)
 		{
 			if (c != null && !c.isTrigger && c.enabled)
 			{
-				return true;
+				solid = true;
+				break;
 			}
 		}
-		return false;
+		overlaps.Clear();
+		return solid;
 	}
+
+	private static readonly List<Collider2D> overlaps = new List<Collider2D>();
 
 	// Recent spots where a player stood on solid ground, out of sand and hazards, in this scene.
 	private static readonly List<Vector3> recent = new List<Vector3>();
 	private static string recentScene;
+	private static int recentSceneHandle;
 	private static float nextSample;
 	private static float buriedFor;
 
@@ -352,12 +364,18 @@ internal static class SafeSpot
 	// Called every frame: remembers safe footings, and pulls out a player stuck inside the terrain.
 	public static void Track(HeroController p1, HeroController p2)
 	{
-		string scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
-		if (scene != recentScene)
+		// The name only when the scene handle changes (Scene.name allocates a new string on every read).
+		var active = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+		if (active.handle != recentSceneHandle)
 		{
-			recentScene = scene;
-			recent.Clear();
-			buriedFor = 0f;
+			recentSceneHandle = active.handle;
+			string scene = active.name;
+			if (scene != recentScene)
+			{
+				recentScene = scene;
+				recent.Clear();
+				buriedFor = 0f;
+			}
 		}
 		if (Time.unscaledTime >= nextSample)
 		{
@@ -380,8 +398,9 @@ internal static class SafeSpot
 		}
 		// Buried: a living, controllable player whose body overlaps solid terrain for 1 s goes to the last safe footing.
 		HeroController stuck = null;
-		foreach (HeroController h in new[] { p1, p2 })
+		for (int k = 0; k < 2; k++) // not foreach over new[] { p1, p2 }: a new array every frame
 		{
+			HeroController h = k == 0 ? p1 : p2;
 			if (h != null && h.gameObject.activeInHierarchy && !h.cState.dead && !h.cState.hazardDeath && !h.cState.hazardRespawning
 				&& !h.cState.transitioning && h.acceptingInput && InSolid(h, h.transform.position))
 			{

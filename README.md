@@ -7,14 +7,17 @@ para *Hollow Knight: Silksong* (GOG 1.0.30000). No reemplaza al mod: lo parchea 
 
 ## Qué hace
 - **Cámara:** mira hacia adelante y hacia abajo según hacia dónde vas; se descongela si queda pegada; trae a P2 si queda fuera de la pantalla (salvo si una jugadora pidió la cámara con L3+R3).
-- **HUD de P2 igual al de P1:** máscaras, brillo de los hilos con seda para atar, marco del blasón, carrete de seda con hilos animados, herramientas con su anillo de usos y habilidades.
+- **HUD de P2 igual al de P1:** máscaras, brillo de los hilos con seda para atar, marco del blasón, carrete de seda con hilos animados, herramientas con su anillo de usos y habilidades. Las máscaras llenas de P2 tienen cara aunque P1 no tenga ninguna (P1 caída).
+- **Memoria y tirones:** el HUD de P2 ya no genera ~300 MB/min de basura administrada (era la causa de los tirones periódicos y del crecimiento de memoria); también se recortó la de Rescue, Map, Float y Wound. Guardia del recolector (`Debug.GcGuard`, encendida): si el recolector del juego se traba, fuerza una colección para que la memoria no crezca en gigas.
 - **Equipo de P2:** se guarda al salir del juego.
 - **Golpes:** van a la jugadora que corresponde, también el vapor, la niebla y otros golpes "directos" del juego.
-- **Engranajes:** P2 ya no queda pegada sin control al tocarlos.
+- **Engranajes:** P2 ya no queda pegada sin control al tocarlos; los engranajes móviles que quedaban quietos tras golpear a P2 vuelven a moverse.
 - **Látigos y golpes de varios impactos:** la herida va a quien toca el golpe; si toca a las dos, las dos reciben daño y el enemigo sigue con su objetivo.
 - **Gusanos de arena:** agarran a la jugadora que está en la arena.
 - **Peligros:** pisadas seguras para reaparecer (nunca dentro del terreno ni sobre púas); P2 revive a P1 en un banco y se sienta con el mismo botón.
 - **Túneles:** si una jugadora está dentro de un túnel y la otra fuera, se ven las dos (sin cortina negra ni recuadro).
+- **Zonas enmascaradas:** con una jugadora dentro y otra fuera, la máscara inversa de la zona ya no tapa a la de fuera (`Fixes.InverseMaskFix`).
+- **Oscuridad de P1:** se destraba la viñeta de P1 cuando queda en su estado de muerte por peligro y la pantalla queda casi negra fuera de las zonas oscuras (`Fixes.VignetteFix`; sin confirmar en juego).
 - **Mandos:** P2 recupera su mando apretando un botón si se apagó.
 - **Agua y planeo:** vigilantes para no quedar trabadas.
 - **Bestia Campana:** las dos montadas durante el viaje.
@@ -33,11 +36,14 @@ El DLL queda en `BepInEx/plugins/SilksongCoopFixes/SilksongCoopCamera.dll`. El j
 cerrarlo por completo y volver a abrirlo (volver al menú no basta).
 
 ## Configuración
-`BepInEx/config/silksongcoop.camera.lookahead.cfg` (cámara, mandos, peligros, golpes).
+`BepInEx/config/silksongcoop.camera.lookahead.cfg` (cámara, mandos, peligros, golpes, arreglos).
 
 ## Depurar
 Todo queda en `BepInEx/LogOutput.log` con etiquetas: `[Hit]`, `[Worm]`, `[Rescue]`, `[Hazard fix]`, `[Water fix]`,
 `[Float fix]`, `[HUD spool]`, `[Pad claim]`, `[Bell ride]`.
+
+Diagnósticos extra en la sección `[Debug]` del .cfg, apagados por defecto: `MemoryLog` (`[Mem]`, `[Alloc]`), `DarkLog`
+(`[Dark diag]`), `VignetteLog` (viñeta de P1) y `MapLog` (`[Map diag]`, `[Map fix]`). Apagados no parchean ni miden nada.
 
 ## Notas
 - `decomp/` (código descompilado del juego y del mod) queda fuera del repositorio: no es nuestro.

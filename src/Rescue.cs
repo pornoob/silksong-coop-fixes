@@ -195,11 +195,39 @@ internal static class Rescue
 	}
 
 	// Logs every change of the things that make the mod turn the shared view off.
+	// The values the line is made of, compared first: building the string every frame (enums and bools boxed by the
+	// interpolation) was ~0.6 KB of garbage per frame; it is built only when one of them changed.
+	private struct ViewState
+	{
+		public CameraController.CameraMode Mode;
+		public bool HasTarget;
+		public CameraTarget.TargetMode TargetMode;
+		public bool AllowExit, P1Transitioning, P2Active, P2Down, P1Down;
+		public GameState Game;
+	}
+
+	private static ViewState lastView;
+	private static bool haveView;
+
 	private static void LogViewState(CameraController cc, HeroController p1, HeroController p2)
 	{
 		CameraTarget t = cc.camTarget;
+		var v = new ViewState
+		{
+			Mode = cc.mode, HasTarget = t != null, TargetMode = t != null ? t.mode : default, AllowExit = cc.AllowExitingSceneBounds,
+			P1Transitioning = p1.cState.transitioning, P2Active = p2.gameObject.activeInHierarchy, P2Down = p2Down(), P1Down = p1Down(),
+			Game = GameManager.instance.GameState,
+		};
+		if (haveView && v.Mode == lastView.Mode && v.HasTarget == lastView.HasTarget && v.TargetMode == lastView.TargetMode
+			&& v.AllowExit == lastView.AllowExit && v.P1Transitioning == lastView.P1Transitioning && v.P2Active == lastView.P2Active
+			&& v.P2Down == lastView.P2Down && v.P1Down == lastView.P1Down && v.Game == lastView.Game)
+		{
+			return;
+		}
+		haveView = true;
+		lastView = v;
 		string s = $"camera mode {cc.mode}, target mode {(t != null ? t.mode.ToString() : "none")}, allowExitBounds {cc.AllowExitingSceneBounds}, "
-			+ $"P1 transitioning {p1.cState.transitioning}, P2 active {p2.gameObject.activeInHierarchy}, P2 down {p2Down()}, P1 down {p1Down()}, game {GameManager.instance.GameState}";
+			+ $"P1 transitioning {v.P1Transitioning}, P2 active {v.P2Active}, P2 down {v.P2Down}, P1 down {v.P1Down}, game {v.Game}";
 		if (s != lastViewState)
 		{
 			lastViewState = s;

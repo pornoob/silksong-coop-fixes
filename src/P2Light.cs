@@ -33,6 +33,15 @@ internal static class TintPerCharacterPatch
 	private static readonly List<SceneAppearanceRegion> Shared =
 		(List<SceneAppearanceRegion>)AccessTools.Field(typeof(CharacterTint), "_regions").GetValue(null);
 	private static readonly Dictionary<CharacterTint, List<SceneAppearanceRegion>> Per = new Dictionary<CharacterTint, List<SceneAppearanceRegion>>();
+	internal static string DiagCounts()
+	{
+		int sum = 0;
+		foreach (List<SceneAppearanceRegion> l in Per.Values)
+		{
+			sum += l?.Count ?? 0;
+		}
+		return $"tintPer {Per.Count} ({sum} regions), game tint regions {Shared?.Count ?? -1}";
+	}
 	private static bool hooked;
 
 	private static List<SceneAppearanceRegion> Load(CharacterTint t)
@@ -193,12 +202,18 @@ internal static class DarknessLevelLogPatch
 internal static class P2Light
 {
 	internal static bool Ready => go != null; // built: the mod doesn't put its own back
+	// For the diagnosis (DarkDiag): the hole's state as of the last LateTick.
+	internal static int LastLevel1 = int.MinValue;
+	internal static int Level2 => level2;
+	internal static bool HoleActive => go != null && go.activeSelf;
+	internal static Vector3 HolePos => go != null ? go.transform.position : Vector3.zero;
+	internal static float HoleScale => go != null ? go.transform.localScale.x : 0f;
 
 	private static GameObject go;
 	private static SpriteRenderer sr;
 	private static Sprite inverted, invertedFrom;
 	private static bool invertFailed;
-	private static readonly Dictionary<int, float> ScaleOf = new Dictionary<int, float> { { -1, 10.5f }, { 0, 5.5f }, { 1, 2.7f } };
+	internal static readonly Dictionary<int, float> ScaleOf = new Dictionary<int, float> { { -1, 10.5f }, { 0, 5.5f }, { 1, 2.7f } };
 	private static readonly AccessTools.FieldRef<DarknessRegion, int> RegionLevel = AccessTools.FieldRefAccess<DarknessRegion, int>("darknessLevel");
 	private static readonly AccessTools.FieldRef<DarknessRegion, int> RegionPriority = AccessTools.FieldRefAccess<DarknessRegion, int>("priority");
 	private static readonly List<DarknessRegion> P1Inside =
@@ -208,6 +223,7 @@ internal static class P2Light
 	private static int regionsScene = -1;
 	private static float nextRegionScan, nextProbe;
 	private static readonly List<DarknessRegion> inside = new List<DarknessRegion>();
+	internal static string DiagCounts() => $"inside {inside.Count}, regions {regions?.Length ?? 0}, game P1Inside {P1Inside?.Count ?? -1}";
 	private static int level2 = int.MinValue, pendingLevel = int.MinValue;
 	private static float pendingSince, scale2 = -1f, scaleVel;
 	private static int stableLevel = int.MinValue;
@@ -244,6 +260,7 @@ internal static class P2Light
 		float rig = Mathf.Abs(vig.lossyScale.x) / local; // the mod's rig (zoom) and any parent scale
 
 		int level1 = p1.vignetteFSM.FsmVariables.GetFsmInt("Darkness Level").Value;
+		LastLevel1 = level1;
 		Learn(p1, level1, local);
 		int want = P2Level(p2, level1);
 		float now = Time.unscaledTime;

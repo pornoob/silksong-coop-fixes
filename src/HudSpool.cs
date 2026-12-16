@@ -36,6 +36,7 @@ internal static class HudSpool
 	private static readonly List<(Transform orig, Transform copy)> pairs = new List<(Transform, Transform)>();
 	private static readonly HashSet<Transform> ownPosition = new HashSet<Transform>();
 	private static readonly HashSet<Transform> ownSprite = new HashSet<Transform>();
+	internal static string DiagCounts() => $"chunks {chunks.Count}, toolIcons {toolIcons.Count}, toolSlots {toolSlots.Count}, pairs {pairs.Count}, ownPosition {ownPosition.Count}, ownSprite {ownSprite.Count}, ownAll {ownAll.Count}, chunkGlow {chunkGlow.Count}, chunkOn {chunkOn.Count}, rings {rings.Count}, ringsBg {ringsBg.Count}, toolBySprite {toolBySprite.Count}";
 	private static string lastCrest;
 
 	// The bind orb ("Bind Orb/Orb" and its glow) shows whether there is silk to bind. Mirroring P1's emptied P2's
@@ -50,6 +51,7 @@ internal static class HudSpool
 		public tk2dSpriteCollectionData Coll; // null when loaded from disk: the copy's own collection
 		public int Id = -1;
 		public string CollName, SprName; // resolved by name when loaded from disk (ids can change with a game update)
+		public tk2dSpriteCollectionData CollNameOf; // the collection CollName was read from (Object.name allocates)
 	}
 	// Keyed by the piece's path under "Bind Orb" ("Orb", "Burst Anim"...): survives HUD rebuilds, and is saved to
 	// disk so P2's orb is right from the start of a session, before P1 has been in that state (test of 01:40:
@@ -82,9 +84,21 @@ internal static class HudSpool
 		return path;
 	}
 
-	private static Look Capture(Transform o)
+	// Captured every frame while P1's orb is settled: the Look already in the dictionary is overwritten in place (a new
+	// one per piece per frame was garbage), with the same result as a fresh one.
+	private static void Capture(Dictionary<string, Look> dict, string path, Transform o)
 	{
-		var l = new Look { Active = o.gameObject.activeSelf, Pos = o.localPosition, Scale = o.localScale };
+		if (!dict.TryGetValue(path, out Look l))
+		{
+			l = new Look();
+			dict[path] = l;
+		}
+		tk2dSpriteCollectionData nameOf = l.CollNameOf;
+		string collName = l.CollName;
+		l.Active = o.gameObject.activeSelf; l.Pos = o.localPosition; l.Scale = o.localScale;
+		l.SrOn = false; l.Sprite = null; l.SrColor = default;
+		l.MrOn = false;
+		l.TkColor = default; l.Coll = null; l.Id = -1; l.CollName = null; l.SprName = null; l.CollNameOf = null;
 		var sr = o.GetComponent<SpriteRenderer>();
 		if (sr != null) { l.SrOn = sr.enabled; l.Sprite = sr.sprite; l.SrColor = sr.color; }
 		var tk = o.GetComponent<tk2dBaseSprite>();
@@ -92,12 +106,51 @@ internal static class HudSpool
 		{
 			l.Coll = tk.Collection; l.Id = tk.spriteId; l.TkColor = tk.color;
 			if (l.Coll == null) l.Id = -1; // a tk2d piece without a collection: nothing to restore (avoids a resolve/clear loop)
-			l.CollName = l.Coll != null ? l.Coll.name : "";
+			if (l.Coll == null) l.CollName = "";
+			else if (collName != null && ReferenceEquals(nameOf, l.Coll)) { l.CollName = collName; l.CollNameOf = nameOf; }
+			else { l.CollName = l.Coll.name; l.CollNameOf = l.Coll; }
 			l.SprName = tk.CurrentSprite != null ? tk.CurrentSprite.name : "";
 		}
 		var mr = o.GetComponent<MeshRenderer>();
 		if (mr != null) { l.MrOn = mr.enabled; }
-		return l;
+	}
+
+	// Per P1 piece, what its name and place say (Object.name allocates a new string on every read, and Sync asked for
+	// every piece and all its parents every frame): computed once per piece. Cleared with the copy (Reset).
+	private const byte NotMaggots = 0, InMaggots = 1, IsMaggots = 2;
+	private static readonly Dictionary<Transform, byte> maggotKind = new Dictionary<Transform, byte>();
+
+	private static byte MaggotKind(Transform o)
+	{
+		if (!maggotKind.TryGetValue(o, out byte k))
+		{
+			k = o.parent != null && UnderMaggots(o.parent) ? InMaggots : o.name == "Maggots" ? IsMaggots : NotMaggots;
+			maggotKind[o] = k;
+		}
+		return k;
+	}
+
+	// UnderOrb + OrbPath, once per piece while p1Orb stays the same: the path, or null if not part of the orb.
+	private static readonly Dictionary<Transform, string> orbPathOf = new Dictionary<Transform, string>();
+	private static Transform orbPathsFor;
+
+	private static string OrbPiece(Transform o)
+	{
+		if (p1Orb == null || o == null)
+		{
+			return null;
+		}
+		if (!ReferenceEquals(orbPathsFor, p1Orb))
+		{
+			orbPathOf.Clear();
+			orbPathsFor = p1Orb;
+		}
+		if (!orbPathOf.TryGetValue(o, out string path))
+		{
+			path = UnderOrb(o) ? OrbPath(o) : null;
+			orbPathOf[o] = path;
+		}
+		return path;
 	}
 
 	// false: a look loaded from disk whose sprite can't be resolved any more.
@@ -115,7 +168,7 @@ internal static class HudSpool
 				var coll = tk.Collection;
 				if (coll == null || (!string.IsNullOrEmpty(l.CollName) && coll.name != l.CollName))
 				{
-					coll = Resources.FindObjectsOfTypeAll<tk2dSpriteCollectionData>().FirstOrDefault(d => d.name == l.CollName);
+					coll = CollectionNamed(l.CollName);
 				}
 				int id = coll != null && !string.IsNullOrEmpty(l.SprName) ? coll.GetSpriteIdByName(l.SprName, -1) : -1;
 				if (id < 0)
@@ -131,6 +184,13 @@ internal static class HudSpool
 		var mr = c.GetComponent<MeshRenderer>();
 		if (mr != null) { mr.enabled = l.MrOn; }
 		return true;
+	}
+
+	// Its own method: the lambda capturing the name, inline in Apply, made Apply allocate its closure on every call
+	// (every orb piece, every frame).
+	private static tk2dSpriteCollectionData CollectionNamed(string name)
+	{
+		return Resources.FindObjectsOfTypeAll<tk2dSpriteCollectionData>().FirstOrDefault(d => d.name == name);
 	}
 
 	private static string F(float v) => v.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
@@ -237,7 +297,8 @@ internal static class HudSpool
 			var dict = orbLook[st];
 			foreach (var (o, _) in pairs)
 			{
-				if (o != null && UnderOrb(o)) dict[OrbPath(o)] = Capture(o);
+				string path = o != null ? OrbPiece(o) : null;
+				if (path != null) Capture(dict, path, o);
 			}
 			if (!orbSaved[st] && dict.Count > 0)
 			{
@@ -373,6 +434,79 @@ internal static class HudSpool
 	}
 	private static PropertyInfo hudTools;
 
+	// P2's HUD tools (CoopBuild.P2HudTools: an array of the mod's HudTool struct) read through small compiled getters.
+	// Cast<object>().ToList(), boxing each struct and Type.GetField + FieldInfo.GetValue per tool per frame was garbage.
+	private static Func<int> toolCount;
+	private static Func<int, Sprite> toolIcon;
+	private static Func<int, bool> toolEmpty;
+	private static Func<int, int> toolAmount;
+
+	private static void BindTools(PropertyInfo prop)
+	{
+		MethodInfo getter = prop.GetGetMethod(true);
+		Type elem = getter.ReturnType.GetElementType();
+		try
+		{
+			toolCount = EmitToolCount(getter);
+			toolIcon = EmitToolField<Sprite>(getter, elem, "Icon");
+			toolEmpty = EmitToolField<bool>(getter, elem, "Empty");
+			toolAmount = EmitToolField<int>(getter, elem, "Amount");
+			// Run them once here: bad IL would only throw when called, and in Tick that would count as spool failures.
+			if (toolCount() > 0)
+			{
+				toolIcon(0);
+				toolEmpty(0);
+				toolAmount(0);
+			}
+		}
+		catch (Exception e)
+		{
+			// Same reads by reflection (allocates a little per tool, as before).
+			Plugin.Log.LogWarning("[HUD spool] compiled tool getters unavailable, using reflection: " + e.Message);
+			FieldInfo fi = elem.GetField("Icon"), fe = elem.GetField("Empty"), fa = elem.GetField("Amount");
+			toolCount = () => prop.GetValue(null) is Array a ? a.Length : 0;
+			toolIcon = i => (Sprite)fi.GetValue(((Array)prop.GetValue(null)).GetValue(i));
+			toolEmpty = i => (bool)fe.GetValue(((Array)prop.GetValue(null)).GetValue(i));
+			toolAmount = i => (int)fa.GetValue(((Array)prop.GetValue(null)).GetValue(i));
+		}
+	}
+
+	private static Func<int> EmitToolCount(MethodInfo getter)
+	{
+		var dm = new System.Reflection.Emit.DynamicMethod("P2HudToolCount", typeof(int), Type.EmptyTypes, typeof(HudSpool).Module, true);
+		var il = dm.GetILGenerator();
+		var ok = il.DefineLabel();
+		il.Emit(System.Reflection.Emit.OpCodes.Call, getter);
+		il.Emit(System.Reflection.Emit.OpCodes.Dup);
+		il.Emit(System.Reflection.Emit.OpCodes.Brtrue_S, ok);
+		il.Emit(System.Reflection.Emit.OpCodes.Pop);
+		il.Emit(System.Reflection.Emit.OpCodes.Ldc_I4_0);
+		il.Emit(System.Reflection.Emit.OpCodes.Ret);
+		il.MarkLabel(ok);
+		il.Emit(System.Reflection.Emit.OpCodes.Ldlen);
+		il.Emit(System.Reflection.Emit.OpCodes.Conv_I4);
+		il.Emit(System.Reflection.Emit.OpCodes.Ret);
+		return (Func<int>)dm.CreateDelegate(typeof(Func<int>));
+	}
+
+	// P2HudTools[i].name, no boxing.
+	private static Func<int, T> EmitToolField<T>(MethodInfo getter, Type elem, string name)
+	{
+		FieldInfo f = elem.GetField(name);
+		if (f == null || f.FieldType != typeof(T))
+		{
+			throw new MissingFieldException(elem.FullName, name);
+		}
+		var dm = new System.Reflection.Emit.DynamicMethod("P2HudTool" + name, typeof(T), new[] { typeof(int) }, typeof(HudSpool).Module, true);
+		var il = dm.GetILGenerator();
+		il.Emit(System.Reflection.Emit.OpCodes.Call, getter);
+		il.Emit(System.Reflection.Emit.OpCodes.Ldarg_0);
+		il.Emit(System.Reflection.Emit.OpCodes.Ldelema, elem);
+		il.Emit(System.Reflection.Emit.OpCodes.Ldfld, f);
+		il.Emit(System.Reflection.Emit.OpCodes.Ret);
+		return (Func<int, T>)dm.CreateDelegate(typeof(Func<int, T>));
+	}
+
 	private static readonly HashSet<Type> keep = new HashSet<Type>
 	{
 		typeof(Transform), typeof(RectTransform), typeof(MeshFilter), typeof(MeshRenderer), typeof(SpriteRenderer),
@@ -427,16 +561,24 @@ internal static class HudSpool
 		}
 		if (!toolBySprite.TryGetValue(icon, out ToolItem tool))
 		{
-			tool = ToolItemManager.GetAllTools().FirstOrDefault(x => x != null && x.HudSpriteBase == icon);
+			tool = ToolWithIcon(icon);
 			toolBySprite[icon] = tool;
 		}
 		return tool;
 	}
 
+	// Its own method: the lambda capturing icon, inline in ToolFor, made ToolFor allocate its closure on every call
+	// (every tool slot, every frame), cache hit or not.
+	private static ToolItem ToolWithIcon(Sprite icon)
+	{
+		return ToolItemManager.GetAllTools().FirstOrDefault(x => x != null && x.HudSpriteBase == icon);
+	}
+
 	// Same rules as RadialHudIcon/ToolHudIcon. A tool: ring in its type colour, filled by uses left / storage.
 	// A skill (silk power): no count, full ring; dimmed (icon and ring) when P2 lacks the silk for it, and the
 	// glowing sprite when it can be used.
-	private static void ShowTool(int i, Sprite icon, bool emptyTool, object hudTool)
+	// hudTool: index into P2HudTools of the tool shown in slot i, or -1.
+	private static void ShowTool(int i, Sprite icon, bool emptyTool, int hudTool)
 	{
 		if (!colorsRead && p1Tools != null)
 		{
@@ -471,7 +613,7 @@ internal static class HudSpool
 			else
 			{
 				int total = ToolItemManager.GetToolStorageAmount(tool);
-				int left = hudTool != null ? (int)hudTool.GetType().GetField("Amount").GetValue(hudTool) : 0;
+				int left = hudTool >= 0 ? toolAmount(hudTool) : 0;
 				if (total > 0)
 				{
 					fill = Mathf.Clamp01((float)left / total);
@@ -500,9 +642,11 @@ internal static class HudSpool
 		{
 			return;
 		}
-		var idle = new List<tk2dSpriteAnimator>();
-		foreach (Transform c in p1ChunkParentT)
+		var idle = idleScratch;
+		idle.Clear();
+		for (int ci = 0; ci < p1ChunkParentT.childCount; ci++)
 		{
+			Transform c = p1ChunkParentT.GetChild(ci);
 			var an = c.GetComponent<tk2dSpriteAnimator>();
 			if (an != null && c.gameObject.activeInHierarchy && c.GetComponent<SilkChunk>() != null && an.CurrentClip != null && an.CurrentClip.name.Contains("Idle"))
 			{
@@ -512,20 +656,13 @@ internal static class HudSpool
 		if (idle.Count > 0)
 		{
 			var src = idle[i % idle.Count].GetComponent<tk2dBaseSprite>();
+			idle.Clear();
 			tk.SetSprite(src.Collection, src.spriteId);
 			return;
 		}
 		if (idleLib == null)
 		{
-			foreach (Transform c in p1ChunkParentT)
-			{
-				var an = c.GetComponent<tk2dSpriteAnimator>();
-				if (an != null && an.Library != null && c.GetComponent<SilkChunk>() != null && an.Library.GetClipByName("SilkChunk Idle 1") != null)
-				{
-					idleLib = an.Library;
-					break;
-				}
-			}
+			FindIdleLib();
 		}
 		var clip = idleLib != null ? idleLib.GetClipByName("SilkChunk Idle 1") : null;
 		if (clip != null && clip.frames.Length > 0)
@@ -535,6 +672,40 @@ internal static class HudSpool
 	}
 
 	private static tk2dSpriteAnimation idleLib;
+	private static readonly List<tk2dSpriteAnimator> idleScratch = new List<tk2dSpriteAnimator>();
+	private static FieldInfo silkChunkPrefab;
+
+	// The threads' library from one of P1's threads (a for loop: foreach over a Transform boxes an enumerator).
+	private static void FindIdleLib()
+	{
+		for (int ci = 0; ci < p1ChunkParentT.childCount; ci++)
+		{
+			Transform t = p1ChunkParentT.GetChild(ci);
+			var a = t.GetComponent<tk2dSpriteAnimator>();
+			if (a != null && a.Library != null && t.GetComponent<SilkChunk>() != null && a.Library.GetClipByName("SilkChunk Idle 1") != null)
+			{
+				idleLib = a.Library;
+				return;
+			}
+		}
+	}
+
+	// Thread clip names by variant (1..3), built once: concatenating them per thread per frame was garbage.
+	private static readonly string[] clipUp = { "SilkChunk Up1", "SilkChunk Up2", "SilkChunk Up3" };
+	private static readonly string[] clipDown = { "SilkChunk Down1", "SilkChunk Down2", "SilkChunk Down3" };
+	private static readonly string[] clipIdle = { "SilkChunk Idle 1", "SilkChunk Idle 2", "SilkChunk Idle 3" };
+	private static readonly string[] clipGlow = { "SilkChunk Glow 1", "SilkChunk Glow 2", "SilkChunk Glow 3" };
+
+	// "Up" finished: the clip at rest for the thread's variant. One delegate per variant, made once (the lambda used to
+	// capture the variant in AnimateChunk, which allocated its closure on every call, every thread, every frame).
+	private static readonly Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip>[] restOnComplete = new Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip>[3];
+
+	private static Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip> RestOnComplete(int v)
+	{
+		return restOnComplete[v] ??= (a, clip) => { var idle = RestClip(a, v, chunkGlow.TryGetValue(a.gameObject, out bool g) && g); if (idle != null) a.Play(idle); };
+	}
+
+	private static readonly Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip> hideOnComplete = (a, clip) => a.gameObject.SetActive(false);
 	private static bool loggedChunk;
 	private static readonly Dictionary<GameObject, bool> chunkOn = new Dictionary<GameObject, bool>();
 
@@ -579,8 +750,9 @@ internal static class HudSpool
 	{
 		if (p1ChunkParentT == null) return;
 		Transform p1c = null;
-		foreach (Transform t in p1ChunkParentT)
+		for (int ci = 0; ci < p1ChunkParentT.childCount; ci++)
 		{
+			Transform t = p1ChunkParentT.GetChild(ci);
 			if (t.GetComponent<SilkChunk>() != null && t.gameObject.activeInHierarchy) { p1c = t; break; }
 		}
 		if (p1c == null) return;
@@ -614,18 +786,11 @@ internal static class HudSpool
 		MatchP1Look(c);
 		if (idleLib == null && p1ChunkParentT != null)
 		{
-			foreach (Transform t in p1ChunkParentT)
-			{
-				var a = t.GetComponent<tk2dSpriteAnimator>();
-				if (a != null && a.Library != null && t.GetComponent<SilkChunk>() != null && a.Library.GetClipByName("SilkChunk Idle 1") != null)
-				{
-					idleLib = a.Library;
-					break;
-				}
-			}
+			FindIdleLib();
 			if (idleLib == null)
 			{
-				var prefab = (GameObject)AccessTools.Field(typeof(SilkSpool), "silkChunkPrefab").GetValue(p1SilkSpool);
+				silkChunkPrefab ??= AccessTools.Field(typeof(SilkSpool), "silkChunkPrefab");
+				var prefab = (GameObject)silkChunkPrefab.GetValue(p1SilkSpool);
 				idleLib = prefab != null ? prefab.GetComponent<tk2dSpriteAnimator>()?.Library : null;
 				if (idleLib != null && idleLib.GetClipByName("SilkChunk Idle 1") == null)
 				{
@@ -647,7 +812,7 @@ internal static class HudSpool
 			an = c.AddComponent<tk2dSpriteAnimator>();
 			an.Library = idleLib;
 		}
-		string v = (1 + (i * 7 + 3) % 3).ToString();
+		int v = (i * 7 + 3) % 3; // variant 1 + v (index into the clip name arrays)
 		if (!clipsChecked && an.Library != null)
 		{
 			clipsChecked = true;
@@ -658,16 +823,16 @@ internal static class HudSpool
 		if (want && !on)
 		{
 			c.SetActive(true);
-			an.AnimationCompleted = (a, clip) => { var idle = RestClip(a, v, chunkGlow.TryGetValue(a.gameObject, out bool g) && g); if (idle != null) a.Play(idle); };
-			var up = an.Library.GetClipByName("SilkChunk Up" + v);
-			if (up != null) an.Play(up); else an.Play("SilkChunk Idle " + v);
+			an.AnimationCompleted = RestOnComplete(v);
+			var up = an.Library.GetClipByName(clipUp[v]);
+			if (up != null) an.Play(up); else an.Play(clipIdle[v]);
 		}
 		else if (!want && on)
 		{
-			var down = an.Library.GetClipByName("SilkChunk Down" + v);
+			var down = an.Library.GetClipByName(clipDown[v]);
 			if (down != null && c.activeInHierarchy)
 			{
-				an.AnimationCompleted = (a, clip) => a.gameObject.SetActive(false);
+				an.AnimationCompleted = hideOnComplete;
 				an.Play(down);
 			}
 			else
@@ -689,11 +854,11 @@ internal static class HudSpool
 	}
 
 	// A thread's clip at rest: "Glow" while there is enough silk to bind, else "Idle" (as SilkChunk.PlayIdle).
-	private static tk2dSpriteAnimationClip RestClip(tk2dSpriteAnimator an, string v, bool glow)
+	private static tk2dSpriteAnimationClip RestClip(tk2dSpriteAnimator an, int v, bool glow)
 	{
 		if (an == null || an.Library == null) return null;
-		tk2dSpriteAnimationClip clip = glow ? an.Library.GetClipByName("SilkChunk Glow " + v) : null;
-		return clip ?? an.Library.GetClipByName("SilkChunk Idle " + v);
+		tk2dSpriteAnimationClip clip = glow ? an.Library.GetClipByName(clipGlow[v]) : null;
+		return clip ?? an.Library.GetClipByName(clipIdle[v]);
 	}
 
 	private static void LearnChunkSpots()
@@ -703,8 +868,9 @@ internal static class HudSpool
 			return;
 		}
 		int i = 0;
-		foreach (Transform c in p1ChunkParentT)
+		for (int ci = 0; ci < p1ChunkParentT.childCount; ci++)
 		{
+			Transform c = p1ChunkParentT.GetChild(ci);
 			if (c.GetComponent<SilkChunk>() == null || !c.gameObject.activeSelf)
 			{
 				continue;
@@ -774,6 +940,10 @@ internal static class HudSpool
 		chunkOn.Clear();
 		idleLib = null;
 		p1ChunkParentT = null;
+		maggotKind.Clear();
+		orbPathOf.Clear();
+		orbPathsFor = null;
+		slotParts.Clear();
 	}
 
 	public static void Hide()
@@ -800,7 +970,14 @@ internal static class HudSpool
 		tools.localScale = p1Tools.lossyScale;
 
 		int max = Mathf.Max(1, p2SilkMax());
+		bool diag = AllocDiag.On;
+		AllocDiag.Mark am = diag ? AllocDiag.Begin() : default;
 		ReadSpoolState();
+		if (diag)
+		{
+			AllocDiag.End("HudSpool: spool read", am);
+			am = AllocDiag.Begin();
+		}
 		// Extender: P2's own maximum is above its basic one. The bar then ends at the basic maximum and the threads
 		// go on over the extender piece, as in the game; without it (or before the first read) the bar is the maximum.
 		bool ext = p2Basic > 0 && p2Max > p2Basic && max > p2Basic;
@@ -854,6 +1031,11 @@ internal static class HudSpool
 			AnimateChunk(i, chunks[i], i < silk, silk >= BindCost && i < BindCost);
 		}
 
+		if (diag)
+		{
+			AllocDiag.End("HudSpool: silk", am);
+			am = AllocDiag.Begin();
+		}
 		if (frame != null)
 		{
 			if (HudFrameP2.Tick(crestId, silk, BindCost))
@@ -871,29 +1053,46 @@ internal static class HudSpool
 			}
 		}
 
+		if (diag)
+		{
+			AllocDiag.End("HudSpool: frame", am);
+			am = AllocDiag.Begin();
+		}
+
 		// P2's tools into the copied icon slots, in order.
-		var list = ((Array)hudTools.GetValue(null)).Cast<object>().ToList();
+		int count = toolCount();
 		int n = 0;
 		for (int i = 0; i < toolIcons.Count; i++)
 		{
 			Sprite icon = null;
 			bool empty = false;
-			while (n < list.Count && icon == null)
+			while (n < count && icon == null)
 			{
-				object o = list[n++];
-				icon = (Sprite)o.GetType().GetField("Icon").GetValue(o);
-				empty = (bool)o.GetType().GetField("Empty").GetValue(o);
+				icon = toolIcon(n);
+				empty = toolEmpty(n);
+				n++;
 			}
 			toolSlots[i].SetActive(icon != null);
-			ShowTool(i, icon, empty, n > 0 && n - 1 < list.Count ? list[n - 1] : null);
+			ShowTool(i, icon, empty, n > 0 && n - 1 < count ? n - 1 : -1);
+		}
+		if (diag)
+		{
+			AllocDiag.End("HudSpool: tools", am);
+			am = AllocDiag.Begin();
 		}
 		Sync();
+		if (diag)
+		{
+			AllocDiag.End("HudSpool: sync", am);
+			am = AllocDiag.Begin();
+		}
 		ApplyOwnSpoolParts(ext, basic);
 		SyncSlots();
 		for (int i = 0; i < toolIcons.Count; i++)
 		{
 			toolSlots[i].SetActive(toolIcons[i].sprite != null);
 		}
+		if (diag) AllocDiag.End("HudSpool: slots", am);
 		return true;
 	}
 
@@ -920,6 +1119,7 @@ internal static class HudSpool
 		Type build = AccessTools.TypeByName("SilksongCoop.CoopBuild");
 		p2SilkMax = AccessTools.MethodDelegate<Func<int>>(AccessTools.PropertyGetter(build, "P2SilkMax"));
 		hudTools = AccessTools.Property(build, "P2HudTools");
+		BindTools(hudTools);
 
 		holder = new GameObject("SilksongCoopFixes clone holder");
 		holder.SetActive(false);
@@ -1085,8 +1285,9 @@ internal static class HudSpool
 	{
 		if (p1Tools == null) return;
 		Transform refSlot = null;
-		foreach (Transform t in p1Tools)
+		for (int ti = 0; ti < p1Tools.childCount; ti++)
 		{
+			Transform t = p1Tools.GetChild(ti);
 			if (t.gameObject.activeInHierarchy && t.localScale.x > 0.01f && t.GetComponentInChildren<SpriteRenderer>(false) != null)
 			{
 				refSlot = t;
@@ -1094,14 +1295,17 @@ internal static class HudSpool
 			}
 		}
 		if (refSlot == null) return;
-		foreach (var slot in toolSlots)
+		for (int si = 0; si < toolSlots.Count; si++)
 		{
+			GameObject slot = toolSlots[si];
 			if (slot == null) continue;
 			slot.transform.localScale = refSlot.localScale;
-			foreach (Transform c in slot.GetComponentsInChildren<Transform>(true))
+			List<(Transform c, string path)> parts = SlotParts(si, slot);
+			for (int pi = 0; pi < parts.Count; pi++)
 			{
-				if (c == slot.transform) continue;
-				Transform o = refSlot.Find(PathFrom(slot.transform, c));
+				(Transform c, string path) = parts[pi];
+				if (c == null) continue;
+				Transform o = refSlot.Find(path);
 				if (o == null) continue;
 				if (c.gameObject.activeSelf != o.gameObject.activeSelf) c.gameObject.SetActive(o.gameObject.activeSelf);
 				c.localPosition = o.localPosition;
@@ -1122,6 +1326,26 @@ internal static class HudSpool
 		}
 	}
 
+	// The parts under each of P2's copied slots with their paths, made once (the copies are static: nothing adds or
+	// moves their children). GetComponentsInChildren and PathFrom every frame were a new array, a list and strings per part.
+	private static readonly List<List<(Transform c, string path)>> slotParts = new List<List<(Transform, string)>>();
+
+	private static List<(Transform c, string path)> SlotParts(int i, GameObject slot)
+	{
+		while (slotParts.Count <= i) slotParts.Add(null);
+		var parts = slotParts[i];
+		if (parts == null)
+		{
+			parts = new List<(Transform, string)>();
+			foreach (Transform c in slot.GetComponentsInChildren<Transform>(true))
+			{
+				if (c != slot.transform) parts.Add((c, PathFrom(slot.transform, c)));
+			}
+			slotParts[i] = parts;
+		}
+		return parts;
+	}
+
 	private static bool UnderMaggots(Transform t)
 	{
 		for (; t != null; t = t.parent)
@@ -1134,9 +1358,25 @@ internal static class HudSpool
 		return false;
 	}
 
+	private static bool IsSlotRoot(Transform c)
+	{
+		for (int k = 0; k < toolSlots.Count; k++)
+		{
+			GameObject sl = toolSlots[k];
+			if (sl != null && sl.transform == c)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
 	private static void Sync()
 	{
+		bool diag = AllocDiag.On;
+		AllocDiag.Mark am = diag ? AllocDiag.Begin() : default;
 		int orbMode = OrbMode();
+		if (diag) AllocDiag.End("HudSpool: orb", am);
 		for (int i = pairs.Count - 1; i >= 0; i--)
 		{
 			(Transform o, Transform c) = pairs[i];
@@ -1149,7 +1389,8 @@ internal static class HudSpool
 			{
 				continue;
 			}
-			if (o.parent != null && UnderMaggots(o.parent))
+			byte maggots = MaggotKind(o);
+			if (maggots == InMaggots)
 			{
 				if (c.gameObject.activeSelf)
 				{
@@ -1157,7 +1398,7 @@ internal static class HudSpool
 				}
 				continue; // children of the maggot nest (the bursts) belong to P1's maggots, not P2's
 			}
-			if (o.name == "Maggots")
+			if (maggots == IsMaggots)
 			{
 				// The maggot nest on the crest frame: P2's shows P2's maggots, not P1's (it was mirrored from P1).
 				HeroController h2 = Coop.Bind() && Coop.P2Exists() ? Coop.P2Hero() : null;
@@ -1179,11 +1420,12 @@ internal static class HudSpool
 				}
 				continue;
 			}
-			if (orbMode >= 0 && UnderOrb(o) && orbLook[orbMode].TryGetValue(OrbPath(o), out Look look))
+			string orbPath = orbMode >= 0 ? OrbPiece(o) : null;
+			if (orbPath != null && orbLook[orbMode].TryGetValue(orbPath, out Look look))
 			{
 				if (!Apply(c, look))
 				{
-					Plugin.Log.LogInfo($"[HUD spool] saved bind orb look '{OrbPath(o)}' can't be resolved (sprite '{look.SprName}' in '{look.CollName}'); live mirror until P1 shows it again");
+					Plugin.Log.LogInfo($"[HUD spool] saved bind orb look '{orbPath}' can't be resolved (sprite '{look.SprName}' in '{look.CollName}'); live mirror until P1 shows it again");
 					orbLook[orbMode].Clear();
 				}
 				continue;
@@ -1192,7 +1434,7 @@ internal static class HudSpool
 			{
 				continue;
 			}
-			if (toolSlots.Exists(sl => sl != null && sl.transform == c))
+			if (IsSlotRoot(c))
 			{
 				// Slot root: only its place in the row.
 				c.localPosition = o.localPosition;

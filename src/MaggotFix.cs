@@ -79,6 +79,19 @@ internal static class MaggotCheckRouting
 	private static readonly Dictionary<int, List<EventRegister>> Registers =
 		(Dictionary<int, List<EventRegister>>)AccessTools.Field(typeof(EventRegister), "_eventRegister")?.GetValue(null);
 	private static bool logged;
+	internal static string DiagCounts()
+	{
+		if (Registers == null)
+		{
+			return "game EventRegister n/a";
+		}
+		int sum = 0;
+		foreach (List<EventRegister> l in Registers.Values)
+		{
+			sum += l?.Count ?? 0;
+		}
+		return $"game EventRegister {Registers.Count} keys ({sum} items)";
+	}
 
 	private static bool Prefix(int eventNameHash, GameObject excludeGameObject)
 	{

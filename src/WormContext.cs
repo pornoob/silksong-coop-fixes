@@ -31,6 +31,7 @@ internal static class WormContextPatch
 	// Per worm: who it goes for. Once a worm acts (its FSM changes state), the choice is held so a grab
 	// doesn't switch players halfway (the release must reach the one that was grabbed); at most 6 s.
 	private static readonly Dictionary<Transform, Choice> choices = new Dictionary<Transform, Choice>();
+	internal static string DiagCounts() => $"worms {worms.Count}, notWorms {notWorms.Count}, choices {choices.Count}";
 	private static string scene;
 	private static Func<HeroController> p1Of;
 
