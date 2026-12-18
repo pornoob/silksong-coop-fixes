@@ -12,6 +12,7 @@
 // Si la receptora está caída (capullo, llevada encima de la otra) y la otra, no caída, toca el ataque, se le entrega a la otra sin mirar la distancia de la caída.
 // Si el evento sale dentro de un callback de trigger de PlayMaker (OnTriggerEnter2D/Stay2D), TriggerToucher sabe
 // exactamente qué jugadora tocó: ese dato manda sobre la estimación por distancia (que falla con algunos hitboxes).
+// Al redirigir, antes se copian a la FSM de la otra las variables GameObject que el enemigo escribió en la receptora (p. ej. el 'damager' de 'Final Hit'; sin él no hay daño y queda invencible); las que apuntan a una jugadora no.
 // MultiWoundToucher (DirectHitFix.cs) cubre el camino de 'hornet_multi_wounder'; esto cubre los demás.
 using System;
 using System.Collections.Generic;
@@ -435,7 +436,7 @@ internal static class WoundStartFix
 			inner = true;
 			flagSet = true;
 			delivered = true;
-			Deliver(sender, other, otherFsm, fsmEvent, eventData);
+			Deliver(sender, __instance, receiver, other, otherFsm, fsmEvent, eventData);
 			return false;
 		}
 		catch (Exception e)
@@ -453,8 +454,55 @@ internal static class WoundStartFix
 	}
 
 	// Kept out of Prefix: a lambda capturing Prefix's parameters would allocate its closure on every FSM event.
-	private static void Deliver(Fsm sender, HeroController other, Fsm otherFsm, FsmEvent ev, FsmEventData data)
+	private static void Deliver(Fsm sender, Fsm receiverFsm, HeroController receiver, HeroController other, Fsm otherFsm, FsmEvent ev, FsmEventData data)
 	{
+		// Copy the enemy-written GameObject variables (e.g. the damager read by 'Final Hit') to the other hero's FSM.
+		try
+		{
+			int copied = 0;
+			string firstName = null, firstValue = null;
+			FsmGameObject[] vars = receiverFsm.Variables.GameObjectVariables;
+			FsmVariables otherVars = otherFsm.Variables;
+			foreach (FsmGameObject v in vars)
+			{
+				if (v == null || string.IsNullOrEmpty(v.Name))
+				{
+					continue;
+				}
+				GameObject value = v.Value;
+				if (value == null)
+				{
+					continue;
+				}
+				Transform t = value.transform;
+				if ((receiver != null && t.IsChildOf(receiver.transform)) || (other != null && t.IsChildOf(other.transform)))
+				{
+					continue;
+				}
+				FsmGameObject target = otherVars.FindFsmGameObject(v.Name);
+				if (target == null || target.Value == value)
+				{
+					continue;
+				}
+				target.Value = value;
+				if (copied == 0)
+				{
+					firstName = v.Name;
+					firstValue = value.name;
+				}
+				copied++;
+			}
+			if (copied > 0)
+			{
+				string to = ReferenceEquals(other, p1Hero) ? "P1" : "P2";
+				Plugin.Log.LogInfo($"[Wound start] sender variables copied to {to}: {copied} (e.g. '{firstName}' = '{firstValue}')");
+			}
+		}
+		catch (Exception e)
+		{
+			Plugin.Log.LogWarning("[Wound start] copying sender variables failed (event still delivered): " + e.Message);
+		}
+
 		if (!forceLooked)
 		{
 			forceLooked = true;

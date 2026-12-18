@@ -16,7 +16,7 @@ using UnityEngine;
 
 namespace SilksongCoopCamera;
 
-[BepInPlugin("silksongcoop.camera.lookahead", "Silksong Coop Fixes", "0.3.8")]
+[BepInPlugin("silksongcoop.camera.lookahead", "Silksong Coop Fixes", "0.3.9")]
 [BepInDependency("silksongcoop")]
 public class Plugin : BaseUnityPlugin
 {
