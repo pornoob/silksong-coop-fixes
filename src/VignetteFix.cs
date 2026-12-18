@@ -11,8 +11,10 @@
 // layer 9 strands the vignette at the old size.
 // Here, with [Debug] VignetteLog only: dump the FSM once and log who switches it into 'In Hazard Death' (Fsm.SwitchState
 // hook, logging only; without the option the hook isn't applied). Always (with [Fixes] VignetteFix): when it stays
-// there >= 1 s with P1 not in a hazard death, re-send the lost 'SCENE RESET' once the checked object is on layer 9 again
-// (after 5 s of waiting, or if the 'SCENE RESET' doesn't take, SetState("Scene Reset") skipping the check).
+// there >= 0.5 s with P1 not in a hazard death, re-send the lost 'SCENE RESET' if the checked object is on layer 9.
+// With the co-op mod the checked object is our rig under the hero (layer 0, never 9): then SetState("Scene Reset") right
+// away, skipping the check. Only if it is the hero itself, wait up to 5 s for layer 9 before forcing; also forced if the
+// 'SCENE RESET' doesn't take.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -107,7 +109,7 @@ internal static class VignetteFix
 			stuckSince = now;
 			return;
 		}
-		if (now - stuckSince < 1f || now - lastFixAt < 3f || gaveUp || verifyAt > 0f || fallbackAt > 0f) return;
+		if (now - stuckSince < 0.5f || now - lastFixAt < 3f || gaveUp || verifyAt > 0f || fallbackAt > 0f) return;
 		if (failsInScene >= 5)
 		{
 			gaveUp = true;
@@ -135,6 +137,13 @@ internal static class VignetteFix
 		{
 			Plugin.Log.LogInfo($"{head}; {desc}; re-sending 'SCENE RESET'");
 			fsm.SendEvent("SCENE RESET");
+			Done(now);
+			return;
+		}
+		if (target != p1.gameObject)
+		{
+			Plugin.Log.LogInfo($"{head}; {desc}, not the hero and never layer 9; forcing 'Scene Reset'");
+			ForceSceneReset(fsm);
 			Done(now);
 			return;
 		}

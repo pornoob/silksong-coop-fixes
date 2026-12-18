@@ -187,7 +187,8 @@ internal static class WoundUnstick
 	}
 }
 
-// Multi-hit attacks (whips etc.: FSM 'hornet_multi_wounder' on the enemy's hitbox children). The hitbox's trigger
+// Multi-hit attacks (whips etc.: FSM 'hornet_multi_wounder' on the enemy's hitbox children; boss slash hitboxes:
+// FSM 'Multihitter', e.g. on 'Slash Collider', which sends 'MULTI WOUND 3' the same way). The hitbox's trigger
 // reacts to any Hero Box but sends the wound to the PlayMaker global 'Hero', which the mod points at the enemy's
 // current target, not at whoever touched it (Song_20: whip aimed at P1, P2 touched it, P1 got the wound). Here the
 // trigger runs in the toucher's context, and the enemy's target is set to the toucher first.
@@ -196,6 +197,14 @@ internal static class MultiWoundToucher
 {
 	private static bool inner;
 	private static MethodInfo forceTarget, targetOf;
+	// FSM names already reported by the unknown multi-hit diagnostic (logged once per name).
+	private static readonly HashSet<string> reportedUnknown = new HashSet<string>();
+
+	private static bool IsMultiWounder(string fsmName)
+	{
+		return string.Equals(fsmName, "hornet_multi_wounder", StringComparison.Ordinal)
+			|| string.Equals(fsmName, "Multihitter", StringComparison.Ordinal);
+	}
 
 	private static IEnumerable<MethodBase> TargetMethods()
 	{
@@ -248,8 +257,24 @@ internal static class MultiWoundToucher
 		}
 		try
 		{
-			if (__instance.Fsm == null || __instance.Fsm.Name != "hornet_multi_wounder" || collisionInfo.gameObject.layer != 20
-				|| !Coop.Bind() || !Coop.P2Exists())
+			if (__instance.Fsm == null)
+			{
+				return true;
+			}
+			string fsmName = __instance.Fsm.Name;
+			if (!IsMultiWounder(fsmName))
+			{
+				// Diagnostic for other variants: one IndexOf per ordinary FSM, a log line once per new name.
+				if (fsmName != null && fsmName.IndexOf("multi", StringComparison.OrdinalIgnoreCase) >= 0
+					&& collisionInfo.gameObject.layer == 20 && reportedUnknown.Add(fsmName))
+				{
+					GameObject go = __instance.Fsm.GameObject;
+					Plugin.Log.LogInfo("[Wound] unknown multi-hit FSM '" + fsmName + "' on '" + (go != null ? go.name : "?")
+						+ "' touched a hero box; not handled");
+				}
+				return true;
+			}
+			if (collisionInfo.gameObject.layer != 20 || !Coop.Bind() || !Coop.P2Exists())
 			{
 				return true;
 			}

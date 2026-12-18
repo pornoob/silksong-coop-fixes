@@ -16,7 +16,7 @@ using UnityEngine;
 
 namespace SilksongCoopCamera;
 
-[BepInPlugin("silksongcoop.camera.lookahead", "Silksong Coop Fixes", "0.3.7")]
+[BepInPlugin("silksongcoop.camera.lookahead", "Silksong Coop Fixes", "0.3.8")]
 [BepInDependency("silksongcoop")]
 public class Plugin : BaseUnityPlugin
 {
@@ -54,12 +54,14 @@ public class Plugin : BaseUnityPlugin
 		TowerZoom.MaxTower = Config.Bind("Camera", "TowerMaxZoom", 1.8f, new ConfigDescription("Zoom cap in narrow tall rooms when TowerZoom is on (the mod's MaxZoom still applies).", new AcceptableValueRange<float>(1f, 2.4f)));
 		HudSpool.OrbFollowsP2 = Config.Bind("HUD", "BindOrbFollowsP2Silk", true, "P2's binding circle shows P2's silk (white when P2 can bind). Off: it copies P1's circle live, as before 0.2.0.");
 		HitFixPatch.Enabled = Config.Bind("Combat", "FixWrongPlayerHits", true, "An enemy hit that reaches a player who isn't touching the attack, while the other player is, goes to the other player.");
+		WoundStartFix.Enabled = Config.Bind("Combat", "WoundGoesToToucher", true, "A multi-hit wound or grab started by an enemy goes to the player who touches its hitbox, not to the enemy's current target.");
 		MemoryLog = Config.Bind("Debug", "MemoryLog", false, "Diagnosis: logs memory figures ([Mem]) every minute and after each room change, and managed allocations per plugin callback ([Alloc], [Alloc startup]), to hunt a leak. The object census after a room change can cause a short hitch. Off: nothing is patched or measured.");
 		DarkDiag.On = Config.Bind("Debug", "DarkLog", false, "Diagnosis: log what dark covers hide the area around P2.");
 		VignetteFix.LogOn = Config.Bind("Debug", "VignetteLog", false, "Diagnosis: dump P1's darkness vignette FSM once and log who switches it into its hazard-death state. The entry hook is applied at game start (turning it on needs a restart). The fix itself is Fixes.VignetteFix.");
 		MapDiag.On = Config.Bind("Debug", "MapLog", false, "Diagnosis: log why a player can't open the quick map or the inventory ([Map diag]) and the quick map controller's state changes ([Map fix]). The [Map diag] hooks are applied at game start (needs a restart).");
 		InverseMaskFix.On = Config.Bind("Fixes", "InverseMaskFix", true, "With one player inside a masked area and the other outside, hide the area's inverse mask so the player outside can see her part of the room.");
 		VignetteFix.On = Config.Bind("Fixes", "VignetteFix", true, "Unstick P1's darkness vignette when its controller stays in its hazard-death state (the screen stayed mostly black outside dark zones).");
+		TestBot.Mode = Config.Bind("Debug", "TestBot", BotMode.Off, "Debug only. A simple bot plays P2 through a fake pad: Follow walks after P1 and attacks nearby enemies; StayOnEnemy walks onto the nearest enemy and stands there without attacking. P2's real pad is ignored while this is on.");
 		GcGuard = Config.Bind("Debug", "GcGuard", true, "If the game's own collector gets stuck (heap far above its threshold and no collection for a while), force a collection, so the heap can't balloon by gigabytes.");
 		bool camera = Box.Init();
 		var harmony = new Harmony("silksongcoop.camera.lookahead");
@@ -170,6 +172,7 @@ public class Plugin : BaseUnityPlugin
 		Run("Rescue", Rescue.Tick);
 		Run("Hit", HitFixPatch.TickFree);
 		Run("Wound fix", WoundUnstick.Tick);
+		Run("Wound start fix", WoundStartFix.Tick);
 		Run("Cog unfreeze", CogUnfreeze.Tick);
 		Run("Blackout", BlackoutFix.Tick);
 		Run("Vignette fix", VignetteFix.Tick);
@@ -183,6 +186,7 @@ public class Plugin : BaseUnityPlugin
 		Run("Mem diag", MemDiag.Tick);
 		Run("Alloc diag", AllocDiag.Tick);
 		Run("GC guard", SilksongCoopCamera.GcGuard.Tick);
+		Run("Test bot", TestBot.Tick);
 		if (Input.GetKeyDown(KeyCode.F5))
 		{
 			Config.Reload();

@@ -1,0 +1,524 @@
+// Herida o agarre de varios golpes que empieza en la jugadora equivocada.
+//
+// Los enemigos mandan el evento que arranca la herida ('Roar and Wound States': 'Wound Start', 'Multi Wound'...)
+// a la global de PlayMaker 'Hero', que el mod apunta al objetivo actual del enemigo, no a quien tocó el ataque.
+// Así P1 podía recibir la herida (y el daño de 'Final Hit') estando a 14 unidades, mientras la mordida tocaba a P2.
+// Aquí, al llegar ese evento a la FSM 'Roar and Wound States' de una jugadora en 'Idle': si ella está lejos de los
+// colliders del que lo manda y la otra los toca, el evento se le entrega a la otra (en su contexto) y el enemigo
+// pasa a apuntarle. Cada inicio de herida/agarre queda en el log ([Wound start]) con las distancias.
+// Candidato: cualquier salida de 'Idle' causada por una FSM ajena (rugidos excluidos), se llame como se llame
+// el estado; no solo los estados con nombre de herida (con algún jefe el primer estado no lo tenía y nunca se veía).
+// Hay enemigos que mandan el evento dos veces seguidas: si la otra ya lo recibió (no está en 'Idle'), la copia se descarta.
+// Si la receptora está caída (capullo, llevada encima de la otra) y la otra, no caída, toca el ataque, se le entrega a la otra sin mirar la distancia de la caída.
+// Si el evento sale dentro de un callback de trigger de PlayMaker (OnTriggerEnter2D/Stay2D), TriggerToucher sabe
+// exactamente qué jugadora tocó: ese dato manda sobre la estimación por distancia (que falla con algunos hitboxes).
+// MultiWoundToucher (DirectHitFix.cs) cubre el camino de 'hornet_multi_wounder'; esto cubre los demás.
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using BepInEx.Configuration;
+using HarmonyLib;
+using HutongGames.PlayMaker;
+using UnityEngine;
+
+namespace SilksongCoopCamera;
+
+[HarmonyPatch(typeof(Fsm), "ProcessEvent")]
+internal static class WoundStartFix
+{
+	internal static ConfigEntry<bool> Enabled;
+
+	private const string FsmName = "Roar and Wound States";
+
+	// Cached "Roar and Wound States" of each hero; ProcessEvent only does work for these two.
+	private static Fsm p1Fsm, p2Fsm;
+	private static PlayMakerFSM p1Comp, p2Comp;
+	private static HeroController p1Hero, p2Hero;
+
+	private static bool inner;
+	private static bool forceLooked;
+	private static MethodInfo forceTarget;
+	private static readonly List<Collider2D> colliders = new List<Collider2D>();
+	private static readonly List<Collider2D> scratch = new List<Collider2D>();
+	// The base mod's "down" (cocooned at 0 health, without cState.dead); same sources as Rescue.cs.
+	private static bool downLooked;
+	private static Func<bool> p1Down, p2Down;
+
+	private static bool IsDown(bool p1)
+	{
+		if (!downLooked)
+		{
+			downLooked = true;
+			try
+			{
+				p2Down = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(AccessTools.TypeByName("SilksongCoop.CoopHealth"), "P2Down"));
+				p1Down = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(AccessTools.TypeByName("SilksongCoop.CoopP1Down"), "Down"));
+			}
+			catch (Exception e)
+			{
+				Plugin.Log.LogWarning("[Wound start] down flags not found, treated as not down: " + e.Message);
+			}
+		}
+		Func<bool> f = p1 ? p1Down : p2Down;
+		return f != null && f();
+	}
+
+	// Per frame: re-resolve a hero's FSM only when that hero changed or its component is gone.
+	internal static void Tick()
+	{
+		if (Enabled == null || !Enabled.Value || !Coop.Bind())
+		{
+			return;
+		}
+		HeroController h1 = Coop.P1Hero() ?? HeroController.UnsafeInstance;
+		HeroController h2 = Coop.P2Exists() ? Coop.P2Hero() : null;
+		Refresh(h1, ref p1Hero, ref p1Comp, ref p1Fsm);
+		Refresh(h2, ref p2Hero, ref p2Comp, ref p2Fsm);
+	}
+
+	private static void Refresh(HeroController h, ref HeroController cached, ref PlayMakerFSM comp, ref Fsm fsm)
+	{
+		if (h == null)
+		{
+			cached = null;
+			comp = null;
+			fsm = null;
+			return;
+		}
+		if (ReferenceEquals(h, cached) && comp != null && fsm != null)
+		{
+			return;
+		}
+		cached = h;
+		comp = null;
+		fsm = null;
+		foreach (PlayMakerFSM f in h.GetComponents<PlayMakerFSM>())
+		{
+			if (f != null && f.FsmName == FsmName)
+			{
+				comp = f;
+				fsm = f.Fsm;
+			}
+		}
+	}
+
+	private static bool Usable(HeroController h)
+	{
+		return h != null && h.gameObject.activeInHierarchy && !h.cState.dead && !h.cState.hazardDeath && !h.cState.hazardRespawning;
+	}
+
+	// Destination of fsmEvent from the FSM's current state, in the same order PlayMaker uses (global first).
+	private static string Destination(Fsm fsm, FsmEvent fsmEvent)
+	{
+		FsmTransition[] global = fsm.GlobalTransitions;
+		if (global != null)
+		{
+			foreach (FsmTransition t in global)
+			{
+				if (t != null && t.FsmEvent == fsmEvent)
+				{
+					return t.ToState;
+				}
+			}
+		}
+		FsmState state = fsm.ActiveState;
+		FsmTransition[] local = state?.Transitions;
+		if (local != null)
+		{
+			foreach (FsmTransition t in local)
+			{
+				if (t != null && t.FsmEvent == fsmEvent)
+				{
+					return t.ToState;
+				}
+			}
+		}
+		return null;
+	}
+
+	private static bool IsWoundState(string s)
+	{
+		return s.IndexOf("Wound", StringComparison.OrdinalIgnoreCase) >= 0
+			|| s.StartsWith("Multi", StringComparison.OrdinalIgnoreCase)
+			|| s.IndexOf("Grab", StringComparison.OrdinalIgnoreCase) >= 0;
+	}
+
+	private static bool OwnedBy(Fsm fsm, HeroController h)
+	{
+		MonoBehaviour owner = fsm.Owner;
+		return owner != null && h != null && owner.transform.IsChildOf(h.transform);
+	}
+
+	private static float Gap(HeroController h, List<Collider2D> list)
+	{
+		Collider2D body = h.GetComponent<Collider2D>();
+		if (body == null)
+		{
+			return 99f;
+		}
+		float best = 99f;
+		foreach (Collider2D c in list)
+		{
+			if (c == null)
+			{
+				continue;
+			}
+			ColliderDistance2D d = body.Distance(c);
+			if (d.isValid)
+			{
+				best = Mathf.Min(best, d.distance);
+			}
+		}
+		return best;
+	}
+
+	private static void AddEnabled(GameObject go)
+	{
+		scratch.Clear();
+		go.GetComponents(scratch);
+		foreach (Collider2D c in scratch)
+		{
+			if (c != null && c.enabled)
+			{
+				colliders.Add(c);
+			}
+		}
+		scratch.Clear();
+	}
+
+	[HarmonyPriority(Priority.Normal)]
+	private static bool Prefix(Fsm __instance, FsmEvent fsmEvent, FsmEventData eventData, bool __runOriginal)
+	{
+		// Hot path: every FSM event in the game passes here.
+		if (__instance == null || (__instance != p1Fsm && __instance != p2Fsm))
+		{
+			return true;
+		}
+		if (!__runOriginal || inner || fsmEvent == null || Enabled == null || !Enabled.Value)
+		{
+			return true;
+		}
+		bool flagSet = false;
+		bool delivered = false;
+		try
+		{
+			if (__instance.ActiveStateName != "Idle" || !Coop.Bind() || !Coop.P2Exists())
+			{
+				return true;
+			}
+			bool receiverIsP1 = __instance == p1Fsm;
+			HeroController receiver = receiverIsP1 ? p1Hero : p2Hero;
+			HeroController other = receiverIsP1 ? p2Hero : p1Hero;
+			Fsm otherFsm = receiverIsP1 ? p2Fsm : p1Fsm;
+			if (!Usable(receiver) || !Usable(other) || otherFsm == null)
+			{
+				return true;
+			}
+			string dest = Destination(__instance, fsmEvent);
+			if (dest == null)
+			{
+				return true;
+			}
+
+			// Quién lo manda, antes de mirar el nombre (sin construir textos todavía).
+			Fsm sender = FsmExecutionStack.ExecutingFsm;
+			bool fromOwn = sender != null && (sender == __instance || OwnedBy(sender, receiver));
+			bool fromOther = sender != null && !fromOwn && OwnedBy(sender, other);
+			bool canRedirect = sender != null && !fromOwn && !fromOther;
+
+			// Candidato: nombre de herida, o cualquier salida de 'Idle' causada por una FSM ajena. Los rugidos no.
+			string evName = fsmEvent.Name ?? "";
+			bool named = IsWoundState(dest) || IsWoundState(evName);
+			bool roar = dest.IndexOf("Roar", StringComparison.OrdinalIgnoreCase) >= 0
+				|| evName.IndexOf("Roar", StringComparison.OrdinalIgnoreCase) >= 0;
+			if (roar || (!named && !canRedirect))
+			{
+				return true;
+			}
+
+			// A wound/grab start (or an unknown external exit from 'Idle') on a hero: from here on the cost is fine.
+			string me = receiverIsP1 ? "P1" : "P2";
+			string them = receiverIsP1 ? "P2" : "P1";
+			string senderDesc;
+			if (sender == null)
+			{
+				senderDesc = "code (no executing FSM)";
+			}
+			else if (fromOwn)
+			{
+				senderDesc = "her own FSM";
+			}
+			else if (fromOther)
+			{
+				senderDesc = "the other hero's FSM";
+			}
+			else
+			{
+				GameObject sgo = sender.GameObject;
+				senderDesc = (sgo != null ? sgo.name : "?") + "/" + sender.Name + " state '" + sender.ActiveStateName + "'";
+			}
+
+			colliders.Clear();
+			string source = "none";
+			float gapMe = 99f, gapThem = 99f;
+			bool hostile = false;
+			if (canRedirect)
+			{
+				GameObject sgo = sender.GameObject;
+				if (sgo != null)
+				{
+					// Unión: colliders propios + los de cada DamageHero hijo (repetidos no importan, el gap es un mínimo).
+					AddEnabled(sgo);
+					int own = colliders.Count;
+					DamageHero[] dhs = sgo.GetComponentsInChildren<DamageHero>(false);
+					HealthManager hm = sgo.GetComponentInParent<HealthManager>();
+					// Enemigo = tiene algún DamageHero o cuelga de un HealthManager; palancas y cinemáticas no.
+					hostile = dhs.Length > 0 || hm != null;
+					foreach (DamageHero dh in dhs)
+					{
+						if (dh != null)
+						{
+							AddEnabled(dh.gameObject);
+						}
+					}
+					int children = colliders.Count - own;
+					if (own > 0 && children > 0)
+					{
+						source = "own+DamageHero children";
+					}
+					else if (own > 0)
+					{
+						source = "own";
+					}
+					else if (children > 0)
+					{
+						source = "DamageHero children";
+					}
+					else
+					{
+						// Nada en el que lo manda: probar la raíz del enemigo (su HealthManager) y sus DamageHero.
+						if (hm != null)
+						{
+							AddEnabled(hm.gameObject);
+							foreach (DamageHero dh in hm.gameObject.GetComponentsInChildren<DamageHero>(false))
+							{
+								if (dh != null)
+								{
+									AddEnabled(dh.gameObject);
+								}
+							}
+							if (colliders.Count > 0)
+							{
+								source = "enemy root";
+							}
+						}
+					}
+				}
+				if (colliders.Count > 0)
+				{
+					gapMe = Gap(receiver, colliders);
+					gapThem = Gap(other, colliders);
+				}
+			}
+			int used = colliders.Count;
+			colliders.Clear();
+
+			string decision;
+			bool redirect = false;
+			bool drop = false;
+			bool receiverDown = IsDown(receiverIsP1);
+			bool otherDown = IsDown(!receiverIsP1);
+			// Toucher exacto del callback de trigger en curso: manda sobre la estimación por distancia.
+			HeroController toucher = canRedirect ? TriggerToucher.Current : null;
+			bool toucherIsMe = toucher != null && ReferenceEquals(toucher, receiver);
+			bool toucherIsThem = toucher != null && ReferenceEquals(toucher, other);
+			string toucherDesc = toucherIsMe ? me : toucherIsThem ? them : "none";
+			bool decided = false;
+			decision = null;
+			if ((toucherIsMe || toucherIsThem) && (named || hostile))
+			{
+				decided = true;
+				if (toucherIsMe)
+				{
+					if (!receiverDown)
+					{
+						decision = "left as is: " + me + " touched the trigger";
+					}
+					else
+					{
+						decision = "dropped: the downed " + me + " touched the trigger";
+						drop = true;
+					}
+				}
+				else if (otherDown)
+				{
+					decision = "dropped: only the downed " + them + " touched the trigger";
+					drop = true;
+				}
+				else
+				{
+					string otherState = otherFsm.ActiveStateName;
+					if (otherState == "Idle")
+					{
+						decision = "redirected to " + them + " (touched the trigger)";
+						redirect = true;
+					}
+					else
+					{
+						decision = "dropped: " + them + " touched the trigger and already has it ('" + otherState + "')";
+						drop = true;
+					}
+				}
+			}
+			if (!decided)
+			{
+			if (receiverDown)
+			{
+				if (canRedirect && used > 0 && (named || hostile) && !otherDown && gapThem <= 0.5f)
+				{
+					string otherState = otherFsm.ActiveStateName;
+					if (otherState == "Idle")
+					{
+						decision = "redirected to " + them + " (receiver is down)";
+						redirect = true;
+					}
+					else
+					{
+						decision = "dropped: receiver is down and " + them + " already has it ('" + otherState + "')";
+						drop = true;
+					}
+				}
+				else
+				{
+					decision = "left as is: receiver is down";
+				}
+			}
+			else if (canRedirect && used > 0 && gapMe > 1.0f && gapThem <= 0.5f && gapThem + 1f < gapMe && !(named || hostile))
+			{
+				decision = "left as is: sender is not an enemy";
+			}
+			else if (canRedirect && used > 0 && gapMe > 1.0f && gapThem <= 0.5f && gapThem + 1f < gapMe && (named || hostile) && otherDown)
+			{
+				decision = "dropped: only the downed " + them + " touched it";
+				drop = true;
+			}
+			else if (canRedirect && used > 0 && gapMe > 1.0f && gapThem <= 0.5f && gapThem + 1f < gapMe && (named || hostile))
+			{
+				string otherState = otherFsm.ActiveStateName;
+				if (otherState != "Idle")
+				{
+					decision = "dropped: " + them + " already has it ('" + otherState + "')";
+					drop = true;
+				}
+				else
+				{
+					decision = "redirected to " + them;
+					redirect = true;
+				}
+			}
+			else
+			{
+				decision = "left as is";
+			}
+			}
+
+			Plugin.Log.LogInfo($"[Wound start] {me} got '{fsmEvent.Name}' -> '{dest}' from {senderDesc}; {used} collider(s) ({source}); named {named}; hostile {hostile}; trigger toucher {toucherDesc}; gap {me} {gapMe:F2}, {them} {gapThem:F2}; in P2 context {Coop.InP2()}; {decision}");
+
+			if (drop)
+			{
+				return false;
+			}
+			if (!redirect)
+			{
+				return true;
+			}
+			inner = true;
+			flagSet = true;
+			delivered = true;
+			Deliver(sender, other, otherFsm, fsmEvent, eventData);
+			return false;
+		}
+		catch (Exception e)
+		{
+			Plugin.Log.LogWarning("[Wound start] check failed, " + (delivered ? "already delivered to the other hero, original receiver skipped: " : "left as is: ") + e);
+			return !delivered;
+		}
+		finally
+		{
+			if (flagSet)
+			{
+				inner = false;
+			}
+		}
+	}
+
+	// Kept out of Prefix: a lambda capturing Prefix's parameters would allocate its closure on every FSM event.
+	private static void Deliver(Fsm sender, HeroController other, Fsm otherFsm, FsmEvent ev, FsmEventData data)
+	{
+		if (!forceLooked)
+		{
+			forceLooked = true;
+			forceTarget = AccessTools.Method(AccessTools.TypeByName("SilksongCoop.CoopTargeting"), "ForceTarget");
+		}
+		try
+		{
+			forceTarget?.Invoke(null, new object[] { sender, other, "touched the wound hitbox" });
+		}
+		catch (Exception e)
+		{
+			Plugin.Log.LogWarning("[Wound start] retargeting the enemy failed (event still delivered): " + (e.InnerException ?? e).Message);
+		}
+		Coop.RunAs(other, () => otherFsm.ProcessEvent(ev, data));
+	}
+}
+
+// Who is touching right now: set while PlayMaker's Fsm.OnTriggerEnter2D/OnTriggerStay2D runs, from the collider
+// argument (a hero's Hero Box, layer 20, or the 'Player' layer). WoundStartFix reads it to know the exact toucher.
+[HarmonyPatch]
+internal static class TriggerToucher
+{
+	private static HeroController current;
+	private static int playerLayer = int.MinValue;
+
+	internal static HeroController Current => current;
+
+	private static IEnumerable<MethodBase> TargetMethods()
+	{
+		playerLayer = LayerMask.NameToLayer("Player");
+		bool any = false;
+		foreach (string n in new[] { "OnTriggerEnter2D", "OnTriggerStay2D" })
+		{
+			MethodInfo m = AccessTools.DeclaredMethod(typeof(Fsm), n, new[] { typeof(Collider2D) });
+			if (m != null)
+			{
+				any = true;
+				yield return m;
+			}
+		}
+		if (!any)
+		{
+			Plugin.Log.LogWarning("[Wound start] Fsm.OnTriggerEnter2D/OnTriggerStay2D not found: exact trigger toucher unavailable, distance guess only");
+		}
+	}
+
+	// Hot path: every PlayMaker trigger callback in the game.
+	private static void Prefix(Collider2D __0, out HeroController __state)
+	{
+		__state = current;
+		if (__0 != null)
+		{
+			int layer = __0.gameObject.layer;
+			if (layer == 20 || layer == playerLayer)
+			{
+				current = __0.GetComponentInParent<HeroController>();
+				return;
+			}
+		}
+		current = null;
+	}
+
+	private static void Finalizer(HeroController __state)
+	{
+		current = __state;
+	}
+}
