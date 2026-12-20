@@ -33,6 +33,7 @@ public class Plugin : BaseUnityPlugin
 
 	private void Awake()
 	{
+		useGUILayout = false;
 		Log = Logger;
 		if (StartupWatch.ConfigSaysOn())
 		{
@@ -45,23 +46,37 @@ public class Plugin : BaseUnityPlugin
 		Smoothing = Config.Bind("Camera", "Smoothing", 14f, new ConfigDescription("Units per second the look-ahead point moves when a player turns or starts falling. Lower is smoother.", new AcceptableValueRange<float>(2f, 60f)));
 		PadClaimPatch.Enabled = Config.Bind("Controllers", "ClaimPadWithButton", true, "If P2's pad goes quiet (or switches off and comes back as a new pad), a button pressed on any pad P1 isn't using gives that pad to P2.");
 		PadClaimPatch.IdleSeconds = Config.Bind("Controllers", "ClaimAfterIdleSeconds", 3f, new ConfigDescription("Seconds without input on P2's pad before another pad can take over.", new AcceptableValueRange<float>(0.5f, 30f)));
+		PadClaimPatch.LockP1Pad = Config.Bind("Controllers", "LockP1Pad", true, "Once both players are playing on their own pads, P1 only listens to P1's pad (and the keyboard). A pad that wakes up or connects later can't move P1; a button on it gives it to whichever player's pad has been silent longest.");
+		PadClaimPatch.P1TakeoverIdleSeconds = Config.Bind("Controllers", "P1TakeoverIdleSeconds", 10f, new ConfigDescription("Seconds P1's pad must be silent before a button on a free pad can take over as P1's pad.", new AcceptableValueRange<float>(1f, 120f)));
 		P1HazardReturnPatch.Always = Config.Bind("Hazards", "HazardReturnAlwaysSafeSpot", false, "false: after a hazard P1 comes back next to P2 when that spot is solid ground, and at the room's safe respawn point when it is quicksand or another hazard. true: always at the room's safe respawn point (can leave the players far apart).");
 		Rescue.Enabled = Config.Bind("Camera", "OffscreenRescue", true, "If P2 stays off-screen for a few seconds, for any reason, bring P2 next to P1.");
 		Rescue.Seconds = Config.Bind("Camera", "OffscreenRescueSeconds", 4f, new ConfigDescription("Seconds P2 may stay off-screen before being brought to P1.", new AcceptableValueRange<float>(1f, 30f)));
 		Rescue.Init();
+		OutOfRoom.Enabled = Config.Bind("Fixes", "OutOfRoomRescue", true, "A player who stays outside the room's bounds for 1.5 s (fell under the floor) or 3 s buried under quicksand (below the sand, where the game no longer counts her as in it) goes back to the last safe footing in the room (or next to the other player on firm ground, or the room's hazard respawn), with control and gravity back; never during a transition, cutscene, death, respawn, while down or parked. While P1 is outside the room P2 is not teleported to her (no teleport loop), and a remembered safe footing is never outside the room or under sand.");
 		CameraFocusButton = Config.Bind("Camera", "FocusButton", true, "A player clicks both sticks together (L3+R3) and the camera follows only her (normal zoom, no leash); click again, or the other player clicks hers, to change it.");
 		TowerZoom.Enabled = Config.Bind("Camera", "TowerZoom", true, "In a narrow tall room (a tower about one screen wide) the shared camera may zoom out by the room's height, kept centred on its width (a little of what lies beside the tower shows). Off: the mod's cap by the narrower side (no zoom in towers).");
 		TowerZoom.MaxTower = Config.Bind("Camera", "TowerMaxZoom", 1.8f, new ConfigDescription("Zoom cap in narrow tall rooms when TowerZoom is on (the mod's MaxZoom still applies).", new AcceptableValueRange<float>(1f, 2.4f)));
 		HudSpool.OrbFollowsP2 = Config.Bind("HUD", "BindOrbFollowsP2Silk", true, "P2's binding circle shows P2's silk (white when P2 can bind). Off: it copies P1's circle live, as before 0.2.0.");
 		HitFixPatch.Enabled = Config.Bind("Combat", "FixWrongPlayerHits", true, "An enemy hit that reaches a player who isn't touching the attack, while the other player is, goes to the other player.");
 		WoundStartFix.Enabled = Config.Bind("Combat", "WoundGoesToToucher", true, "A multi-hit wound or grab started by an enemy goes to the player who touches its hitbox, not to the enemy's current target.");
+		SilkToHitter.Enabled = Config.Bind("Combat", "SilkGoesToHitter", true, "Silk from a world object (thread spool, silkcatcher plant, breakable) goes to the player whose attack hit it, not always to P1.");
+		GlobFix.Enabled = Config.Bind("Combat", "TrapGoesToToucher", true, "A trapping glob (the slab flies' spit) traps only the player who touched it, where she is: P1 is not pulled to P2, and the other player keeps her control and is not moved.");
 		MemoryLog = Config.Bind("Debug", "MemoryLog", false, "Diagnosis: logs memory figures ([Mem]) every minute and after each room change, and managed allocations per plugin callback ([Alloc], [Alloc startup]), to hunt a leak. The object census after a room change can cause a short hitch. Off: nothing is patched or measured.");
 		DarkDiag.On = Config.Bind("Debug", "DarkLog", false, "Diagnosis: log what dark covers hide the area around P2.");
 		VignetteFix.LogOn = Config.Bind("Debug", "VignetteLog", false, "Diagnosis: dump P1's darkness vignette FSM once and log who switches it into its hazard-death state. The entry hook is applied at game start (turning it on needs a restart). The fix itself is Fixes.VignetteFix.");
+		HeroTrace.Enabled = Config.Bind("Debug", "HeroPhysicsTrace", true, "Diagnosis: trace what changes each player's body, collider, gravity and control ([Trace]): rare changes (body type, collider, layer overrides, teleports), suspicious callers (the other player's FSM, a menu or map open, the wrong player context) and who opens/closes the quick map, inventory or pause menu are logged live (at most 10 lines a minute besides the menu events); the rest goes to a ring of 80 events dumped when a player is rescued out of the room, from under the sand or out of the terrain. The hooks are applied at game start (turning it on needs a restart).");
 		MapDiag.On = Config.Bind("Debug", "MapLog", false, "Diagnosis: log why a player can't open the quick map or the inventory ([Map diag]) and the quick map controller's state changes ([Map fix]). The [Map diag] hooks are applied at game start (needs a restart).");
 		InverseMaskFix.On = Config.Bind("Fixes", "InverseMaskFix", true, "With one player inside a masked area and the other outside, hide the area's inverse mask so the player outside can see her part of the room.");
 		VignetteFix.On = Config.Bind("Fixes", "VignetteFix", true, "Unstick P1's darkness vignette when its controller stays in its hazard-death state (the screen stayed mostly black outside dark zones).");
+		LiftStickFix.Enabled = Config.Bind("Fixes", "LiftCarriesP2", true, "Big lifts (platforms that carry whoever stands in a zone above them) carry P2 too: P2 standing in the zone is parented to the lift by the mod's own platform code. Off: P2 falls and lands over and over while the lift moves.");
+		LiftStickFix.CageTakesP2 = Config.Bind("Fixes", "CageLiftTakesP2", true, "Small cage lifts (they shut their doors as soon as P1 steps in): if P2 is right behind (within 6 units across, 2 up/down) she is set down inside next to P1 and rides along. Needs LiftCarriesP2. Off: the door closes on P2 and the mod brings her later.");
+		FrostFix.Enabled = Config.Bind("Fixes", "FrostPerPlayer", true, "In the cold peaks each player is warmed only by the heat lamps she stands in. Off: P2 shares P1's warmth (P2 freezes in a lamp while P1 is away, and is warm anywhere while P1 is in one).");
+		StandInTint.Enabled = Config.Bind("Fixes", "P2KeepsColour", true, "When a scene sequence hides a hero's body and draws its own Hornet in her place (the crest shrines' 'Crest Get Hornet' that stabs and binds the crest), that Hornet gets the colours the hidden hero has at that moment: P2's blue when P2 pressed the shrine and the mod swapped the two players. Off: that Hornet is always red.");
+		P2DeathTint.Enabled = Config.Bind("Fixes", "P2DeathEffectTint", true, "When P2 dies on spikes, acid, lava and other hazards, the game's death effect (a separate Hornet drawing) gets P2's colours too, and P1's colours back when the pooled effect is used for P1. Off: the effect shows P1's red for P2.");
+		SlideFix.Enabled = Config.Bind("Fixes", "SlideOnePlayer", true, "Snow slides, safety guard: a slide carries one hero and is never handed to the other mid-slide; the slides themselves serve P1 (while P1 is up they ignore P2's body, unless SlideP2Own gives P2 her own), the mod's cutscene follow doesn't pull P2 to P1 while P1 slides, and the mod's stuck watchdog doesn't free P2 while she slides. Off: game and mod behaviour (P2 reaching P1's slide could leave both players stuck without control); SlideP2Own is then off too.");
+		SlideFix.P2Own = Config.Bind("Fixes", "SlideP2Own", true, "Snow slides: P2 slides on her own, with her pad steering and jumping off, also on the same slide as P1 at the same time (each slide gets an invisible copy that serves only P2, in P2's context). Interrupts from one player don't end the other's slide, and the game's slide checks (wall jump, mantle, float) answer per player. Needs SlideOnePlayer. Off: P2 walks over slides while P1 is up.");
 		TestBot.Mode = Config.Bind("Debug", "TestBot", BotMode.Off, "Debug only. A simple bot plays P2 through a fake pad: Follow walks after P1 and attacks nearby enemies; StayOnEnemy walks onto the nearest enemy and stands there without attacking. P2's real pad is ignored while this is on.");
+		TestBot.ToggleKey = Config.Bind("Debug", "TestBotKey", KeyCode.F3, "Key that switches the test bot between Off and Follow (None = no key). It writes SilksongCoopFixes.testbot.txt, so the choice survives a restart.");
 		GcGuard = Config.Bind("Debug", "GcGuard", true, "If the game's own collector gets stuck (heap far above its threshold and no collection for a while), force a collection, so the heap can't balloon by gigabytes.");
 		bool camera = Box.Init();
 		var harmony = new Harmony("silksongcoop.camera.lookahead");
@@ -110,7 +125,28 @@ public class Plugin : BaseUnityPlugin
 		}
 		Run("P2 light", P2Light.LateTick);
 		Run("Inverse mask", InverseMaskFix.LateTick);
+		Run("Stand-in tint", StandInTint.LateTick);
+		Run("Hero trace", HeroTrace.LateTick);
 	}
+
+	// Only the test bot's toast; returns at once when there is none (no Run: no delegate per GUI event).
+	private void OnGUI()
+	{
+		try
+		{
+			TestBot.OnGUI();
+		}
+		catch (System.Exception e)
+		{
+			if (Time.unscaledTime >= nextGuiLog)
+			{
+				nextGuiLog = Time.unscaledTime + 10f;
+				Log.LogWarning("[Test bot] OnGUI failed: " + e);
+			}
+		}
+	}
+
+	private static float nextGuiLog;
 
 	private static readonly System.Collections.Generic.Dictionary<string, float> nextTickLog = new System.Collections.Generic.Dictionary<string, float>();
 
@@ -170,6 +206,7 @@ public class Plugin : BaseUnityPlugin
 			}
 		}
 		Run("Rescue", Rescue.Tick);
+		Run("Out of room", OutOfRoom.Tick);
 		Run("Hit", HitFixPatch.TickFree);
 		Run("Wound fix", WoundUnstick.Tick);
 		Run("Wound start fix", WoundStartFix.Tick);
@@ -182,11 +219,13 @@ public class Plugin : BaseUnityPlugin
 		Run("Inventory fix", P2MapShortcutPatch.Tick);
 		Run("Map fix", MapFix.Tick);
 		Run("Spa fix", SpaFix.Tick);
+		Run("Lift stick fix", LiftStickFix.Tick);
 		Run("P2 smooth", P2Smooth.Tick);
 		Run("Mem diag", MemDiag.Tick);
 		Run("Alloc diag", AllocDiag.Tick);
 		Run("GC guard", SilksongCoopCamera.GcGuard.Tick);
 		Run("Test bot", TestBot.Tick);
+		Run("Unstick", SlideFix.Tick);
 		if (Input.GetKeyDown(KeyCode.F5))
 		{
 			Config.Reload();

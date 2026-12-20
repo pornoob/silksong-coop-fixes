@@ -331,6 +331,8 @@ internal static class MultiWoundToucher
 					GameObject src = fsm.GameObject;
 					CollisionSide side = src.transform.position.x > other.transform.position.x ? CollisionSide.right : CollisionSide.left;
 					Plugin.Log.LogInfo($"[Wound] '{fsm.GameObjectName}' caught both: {(other == p2 ? "P2" : "P1")} takes a hit of 1 too");
+					// Deliberate: both touch the hitbox, so MultiHitSequence must not filter this hit for the non-owner.
+					MultiHitSequence.AllowDepth++;
 					try
 					{
 						Coop.RunAs(other, () => other.TakeDamage(src, side, 1, HazardType.ENEMY));
@@ -339,6 +341,10 @@ internal static class MultiWoundToucher
 					{
 						// The trigger already ran: never fall through to the outer catch, which would run it again.
 						Plugin.Log.LogWarning("[Wound] second hit failed: " + e);
+					}
+					finally
+					{
+						MultiHitSequence.AllowDepth--;
 					}
 				}
 			}

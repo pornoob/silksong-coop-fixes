@@ -30,6 +30,14 @@ internal static class WoundStartFix
 	internal static ConfigEntry<bool> Enabled;
 
 	private const string FsmName = "Roar and Wound States";
+	// The toucher's gap may read up to this much at the event (a thrown drill's 'Sprite': P2 0.62, P1 9.71).
+	private const float NearTouch = 1.0f;
+
+	// The receiver isn't touching (beyond the small tolerance) and the other is touching and clearly nearer.
+	private static bool OtherTouched(float gapMe, float gapThem)
+	{
+		return gapMe > MultiHitSequence.Touch && gapThem <= NearTouch && gapThem + 0.5f < gapMe;
+	}
 
 	// Cached "Roar and Wound States" of each hero; ProcessEvent only does work for these two.
 	private static Fsm p1Fsm, p2Fsm;
@@ -44,6 +52,8 @@ internal static class WoundStartFix
 	// The base mod's "down" (cocooned at 0 health, without cState.dead); same sources as Rescue.cs.
 	private static bool downLooked;
 	private static Func<bool> p1Down, p2Down;
+
+	private static readonly Func<bool, bool> isDownFn = IsDown;
 
 	private static bool IsDown(bool p1)
 	{
@@ -69,12 +79,17 @@ internal static class WoundStartFix
 	{
 		if (Enabled == null || !Enabled.Value || !Coop.Bind())
 		{
+			if (MultiHitSequence.Count > 0)
+			{
+				MultiHitSequence.Clear();
+			}
 			return;
 		}
 		HeroController h1 = Coop.P1Hero() ?? HeroController.UnsafeInstance;
 		HeroController h2 = Coop.P2Exists() ? Coop.P2Hero() : null;
 		Refresh(h1, ref p1Hero, ref p1Comp, ref p1Fsm);
 		Refresh(h2, ref p2Hero, ref p2Comp, ref p2Fsm);
+		MultiHitSequence.Tick(p1Fsm, p2Fsm, isDownFn);
 	}
 
 	private static void Refresh(HeroController h, ref HeroController cached, ref PlayMakerFSM comp, ref Fsm fsm)
@@ -203,6 +218,33 @@ internal static class WoundStartFix
 		bool delivered = false;
 		try
 		{
+			// A follow-up of a multi-hit sequence already running (MultiHitSequence.cs): owner only, in any state.
+			if (MultiHitSequence.Count > 0)
+			{
+				Fsm exec = FsmExecutionStack.ExecutingFsm;
+				MultiHitSequence.Seq seq = exec != null && exec != p1Fsm && exec != p2Fsm ? MultiHitSequence.Find(exec.GameObject) : null;
+				if (seq != null && Coop.Bind() && Coop.P2Exists())
+				{
+					Fsm ownerFsm = seq.OwnerIsP1 ? p1Fsm : p2Fsm;
+					if (__instance == ownerFsm)
+					{
+						MultiHitSequence.Kept(seq);
+						return true;
+					}
+					HeroController owner = seq.Owner;
+					HeroController notOwner = seq.OwnerIsP1 ? p2Hero : p1Hero;
+					bool move = ownerFsm != null && Usable(owner) && !IsDown(seq.OwnerIsP1);
+					MultiHitSequence.Suppressed(seq, move);
+					if (move)
+					{
+						inner = true;
+						flagSet = true;
+						delivered = true;
+						Deliver(exec, __instance, notOwner, owner, ownerFsm, fsmEvent, eventData);
+					}
+					return false;
+				}
+			}
 			if (__instance.ActiveStateName != "Idle" || !Coop.Bind() || !Coop.P2Exists())
 			{
 				return true;
@@ -375,7 +417,7 @@ internal static class WoundStartFix
 			{
 			if (receiverDown)
 			{
-				if (canRedirect && used > 0 && (named || hostile) && !otherDown && gapThem <= 0.5f)
+				if (canRedirect && used > 0 && (named || hostile) && !otherDown && gapThem <= NearTouch)
 				{
 					string otherState = otherFsm.ActiveStateName;
 					if (otherState == "Idle")
@@ -394,16 +436,16 @@ internal static class WoundStartFix
 					decision = "left as is: receiver is down";
 				}
 			}
-			else if (canRedirect && used > 0 && gapMe > 1.0f && gapThem <= 0.5f && gapThem + 1f < gapMe && !(named || hostile))
+			else if (canRedirect && used > 0 && OtherTouched(gapMe, gapThem) && !(named || hostile))
 			{
 				decision = "left as is: sender is not an enemy";
 			}
-			else if (canRedirect && used > 0 && gapMe > 1.0f && gapThem <= 0.5f && gapThem + 1f < gapMe && (named || hostile) && otherDown)
+			else if (canRedirect && used > 0 && OtherTouched(gapMe, gapThem) && (named || hostile) && otherDown)
 			{
 				decision = "dropped: only the downed " + them + " touched it";
 				drop = true;
 			}
-			else if (canRedirect && used > 0 && gapMe > 1.0f && gapThem <= 0.5f && gapThem + 1f < gapMe && (named || hostile))
+			else if (canRedirect && used > 0 && OtherTouched(gapMe, gapThem) && (named || hostile))
 			{
 				string otherState = otherFsm.ActiveStateName;
 				if (otherState != "Idle")
@@ -424,6 +466,17 @@ internal static class WoundStartFix
 			}
 
 			Plugin.Log.LogInfo($"[Wound start] {me} got '{fsmEvent.Name}' -> '{dest}' from {senderDesc}; {used} collider(s) ({source}); named {named}; hostile {hostile}; trigger toucher {toucherDesc}; gap {me} {gapMe:F2}, {them} {gapThem:F2}; in P2 context {Coop.InP2()}; {decision}");
+
+			// The first event of a sequence fixes its owner: every follow-up from this sender goes to her only.
+			if (canRedirect && (named || hostile) && sender.GameObject != null)
+			{
+				HeroController owner = redirect || (drop && decision.Contains("already has it")) ? other : drop ? null : receiver;
+				if (owner != null)
+				{
+					bool ownerIsP1 = ReferenceEquals(owner, p1Hero);
+					MultiHitSequence.Begin(sender.GameObject, owner, ownerIsP1, receiverIsP1 ? gapMe : gapThem, receiverIsP1 ? gapThem : gapMe);
+				}
+			}
 
 			if (drop)
 			{

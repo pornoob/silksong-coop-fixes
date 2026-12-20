@@ -8,6 +8,11 @@
 //    también encima de la arena. P1 reaparece en la arena y muere en bucle, y el capullo queda en la arena.
 //    Si P1 vuelve a morir por un peligro poco después de reaparecer, o queda en capullo por un peligro,
 //    se usa el punto de reaparición del juego (PlayerData.hazardRespawnLocation), que es seguro.
+//    Al traer a P2 junto a P1: el 'Crusher' de un ascensor jaula (bajo su piso) no cuenta como peligro si P1 va
+//    dentro de ese ascensor; y con P1 caída, el suelo seguro elegido es el más cercano al capullo de P1 (o al punto
+//    de reaparición del cuarto), no el más cercano a donde P2 acaba de morir (Arborium_05: fondo del pozo de pinchos).
+//    Nunca se guarda ni se usa un suelo fuera de los límites del cuarto o bajo la arena movediza (Coral_11, 2026-12-19:
+//    un "suelo seguro" en y -19, bajo el piso), y con P1 fuera del cuarto no se trae a P2 junto a P1 (ver OutOfRoom.cs).
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -287,8 +292,10 @@ internal static class BuildLoadPatch
 internal static class SafeSpot
 {
 	// What makes a spot unsafe: quicksand (SandRegion) or a hazard collider (spikes, acid, sink...) around the
-	// hero's body or just under the feet. Null if the spot is fine.
-	public static string Danger(Vector3 pos)
+	// hero's body or just under the feet. Null if the spot is fine. With onLift (the lift the hero at pos stands on),
+	// that lift's own damagers don't count: a cage lift carries a 'Crusher' under its floor, which hurts only what
+	// the lift lands on, never whoever rides inside.
+	public static string Danger(Vector3 pos, LiftControl onLift = null)
 	{
 		var probes = new[] { (Vector2)pos, (Vector2)pos + new Vector2(0f, -1.2f), (Vector2)pos + new Vector2(0f, -2f) };
 		foreach (Vector2 p in probes)
@@ -304,13 +311,34 @@ internal static class SafeSpot
 					return "quicksand ('" + c.name + "')";
 				}
 				DamageHero d = c.GetComponent<DamageHero>();
-				if (d != null && d.hazardType != GlobalEnums.HazardType.ENEMY && d.hazardType != GlobalEnums.HazardType.NON_HAZARD)
+				if (d != null && d.hazardType != GlobalEnums.HazardType.ENEMY && d.hazardType != GlobalEnums.HazardType.NON_HAZARD
+					&& (onLift == null || c.GetComponentInParent<LiftControl>() != onLift))
 				{
 					return d.hazardType + " ('" + c.name + "')";
 				}
 			}
 		}
 		return null;
+	}
+
+	// The lift a hero stands on: the LiftControl her parent belongs to (a cage lift parents the rider to its 'Inside
+	// Trigger'), else the one owning the ground right under her feet (a lift that let go of her at a stop). Null if none.
+	public static LiftControl LiftUnder(HeroController h)
+	{
+		if (h == null)
+		{
+			return null;
+		}
+		Transform parent = h.transform.parent;
+		LiftControl lift = parent != null ? parent.GetComponentInParent<LiftControl>() : null;
+		if (lift != null)
+		{
+			return lift;
+		}
+		Collider2D body = h.GetComponent<Collider2D>();
+		Vector2 from = body != null ? new Vector2(body.bounds.center.x, body.bounds.min.y + 0.1f) : (Vector2)h.transform.position;
+		RaycastHit2D hit = Physics2D.Raycast(from, Vector2.down, 0.6f, 8448); // the mod's ground mask (terrain layers)
+		return hit.collider != null ? hit.collider.GetComponentInParent<LiftControl>() : null;
 	}
 
 	private static int terrainMask = -1;
@@ -358,7 +386,7 @@ internal static class SafeSpot
 	{
 		return h != null && h.gameObject.activeInHierarchy && h.cState.onGround && !h.cState.dead && !h.cState.hazardDeath
 			&& !h.cState.hazardRespawning && !h.cState.transitioning && !HitFixPatch.InSand(h) && Danger(h.transform.position) == null
-			&& !InSolid(h, h.transform.position);
+			&& !InSolid(h, h.transform.position) && OutOfRoom.InRoom(h.transform.position) && !OutOfRoom.UnderSand(h.transform.position);
 	}
 
 	// Called every frame: remembers safe footings, and pulls out a player stuck inside the terrain.
@@ -412,6 +440,7 @@ internal static class SafeSpot
 		{
 			buriedFor = 0f;
 			Plugin.Log.LogInfo($"[Hazard fix] {(stuck == p1 ? "P1" : "P2")} stuck inside the terrain at {stuck.transform.position}; moved to the last safe footing {to}");
+			HeroTrace.Dump($"[Hazard fix] {(stuck == p1 ? "P1" : "P2")} stuck inside the terrain");
 			to.z = stuck.transform.position.z;
 			stuck.transform.position = to;
 			var rb = stuck.GetComponent<Rigidbody2D>();
@@ -434,7 +463,8 @@ internal static class SafeSpot
 		for (int i = recent.Count - 1; i >= 0; i--)
 		{
 			Vector3 p = recent[i];
-			if (InSolid(h, p) || Danger(p) != null)
+			// Never a footing outside the room or under quicksand (Coral_11: a "footing" at y -19 under the floor).
+			if (!OutOfRoom.InRoom(p) || OutOfRoom.UnderSand(p) || InSolid(h, p) || Danger(p) != null)
 			{
 				continue;
 			}
@@ -499,7 +529,7 @@ internal static class SafeSpot
 		}
 		pos = p1.FindGroundPoint(loc, useExtended: true);
 		pos.z = p1.transform.position.z;
-		return true;
+		return OutOfRoom.InRoom(pos);
 	}
 }
 
@@ -525,7 +555,7 @@ internal static class P1HazardReturnPatch
 		bool loop = now - lastTime < LoopWindow && Vector2.Distance(__result, lastSpot) < LoopRadius;
 		lastTime = now;
 		lastSpot = __result;
-		string danger = SafeSpot.Danger(__result);
+		string danger = OutOfRoom.On && OutOfRoom.Outside(__result) ? "outside the room" : OutOfRoom.UnderSand(__result) ? "under the quicksand" : SafeSpot.Danger(__result);
 		bool always = Always != null && Always.Value;
 		string why = always ? "always" : danger != null ? "next to P2 is " + danger : loop ? "died there just before" : null;
 		if (why == null)
@@ -600,6 +630,8 @@ internal static class P2ReturnPatch
 {
 	private static Func<bool> p1Down;
 	private static Func<HeroController> p2Hero;
+	private static Func<bool> cocoonActive, cocoonForP1, cocoonHere;
+	private static Func<Vector3> cocoonPos;
 	private static Vector3 before;
 	private static float lastTime = -100f;
 	private static Vector3 lastSpot;
@@ -608,13 +640,60 @@ internal static class P2ReturnPatch
 	{
 		p1Down = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(AccessTools.TypeByName("SilksongCoop.CoopP1Down"), "Down"));
 		p2Hero = AccessTools.MethodDelegate<Func<HeroController>>(AccessTools.PropertyGetter(AccessTools.TypeByName("SilksongCoop.PlayerTwo"), "Hero"));
+		Type cocoon = AccessTools.TypeByName("SilksongCoop.CoopCocoon");
+		cocoonActive = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(cocoon, "Active"));
+		cocoonForP1 = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(cocoon, "ForP1"));
+		cocoonHere = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(cocoon, "InThisRoom"));
+		cocoonPos = AccessTools.MethodDelegate<Func<Vector3>>(AccessTools.PropertyGetter(cocoon, "StandPos"));
 		return AccessTools.Method(AccessTools.TypeByName("SilksongCoop.PlayerTwoSpawner"), "TeleportToP1");
 	}
 
-	private static void Prefix()
+	private static bool skipped;
+	private static float nextSkipLog;
+
+	// P1 outside the room (under the floor, Coral_11): the mod's leash, our rescue and P2's hazard return would put P2
+	// on P1's spot every few seconds, where she falls out of the room too: a teleport loop. Then P2 is not brought to
+	// P1; if P2 isn't standing safely inside the room herself, she goes to her nearest safe footing instead.
+	private static bool Prefix()
 	{
 		HeroController p2 = p2Hero();
 		before = p2 != null ? p2.transform.position : Vector3.zero;
+		skipped = false;
+		HeroController p1 = HeroController.UnsafeInstance;
+		if (!OutOfRoom.On || p1 == null || p2 == null || p1.cState.transitioning || !OutOfRoom.Outside(p1))
+		{
+			return true;
+		}
+		skipped = true;
+		bool p2Fine = p2.cState.onGround && !p2.cState.hazardDeath && !OutOfRoom.Outside(p2) && OutOfRoom.InRoom(p2.transform.position, 0f)
+			&& !OutOfRoom.UnderSand(p2.transform.position);
+		string what = "left where she is";
+		if (!p2Fine)
+		{
+			Vector3 near = SafeSpot.GetRoomRespawn(out Vector3 r) ? r : p2.transform.position;
+			if (SafeSpot.Nearest(p2, near, out Vector3 safe))
+			{
+				safe.z = p2.transform.position.z;
+				p2.transform.position = safe;
+				var rb = p2.GetComponent<Rigidbody2D>();
+				if (rb != null)
+				{
+					rb.position = safe;
+					rb.linearVelocity = Vector2.zero;
+				}
+				what = $"moved to her nearest safe footing {safe}";
+			}
+			else
+			{
+				what = "no safe footing known, left where she is";
+			}
+		}
+		if (!p2Fine || Time.unscaledTime >= nextSkipLog)
+		{
+			nextSkipLog = Time.unscaledTime + 10f;
+			Plugin.Log.LogInfo($"[Out of room] not bringing P2 to P1: P1 at {p1.transform.position} is outside the room; P2 at {before} {what}");
+		}
+		return false;
 	}
 
 	private static void Postfix()
@@ -622,8 +701,9 @@ internal static class P2ReturnPatch
 		try
 		{
 			HeroController p2 = p2Hero();
-			if (p2 == null)
+			if (p2 == null || skipped)
 			{
+				skipped = false;
 				return;
 			}
 			Vector3 at = p2.transform.position;
@@ -631,10 +711,41 @@ internal static class P2ReturnPatch
 			bool loop = now - lastTime < 10f && Vector2.Distance(at, lastSpot) < 3f;
 			lastTime = now;
 			lastSpot = at;
-			string danger = SafeSpot.Danger(at);
-			string why = p1Down() ? "P1 is down (its hidden body is no place to stand)" : danger != null ? "P1's spot is " + danger : loop ? "P2 was just brought here" : null;
 			HeroController p1 = HeroController.UnsafeInstance;
-			Vector3 near = p1Down() || p1 == null ? before : p1.transform.position;
+			bool down = p1Down();
+			// P1 riding a cage lift: the cage's own crusher (under its floor) is no danger to a spot inside the cage.
+			LiftControl lift = down ? null : SafeSpot.LiftUnder(p1);
+			string danger = SafeSpot.Danger(at, lift);
+			string why = down ? "P1 is down (its hidden body is no place to stand)" : danger != null ? "P1's spot is " + danger : loop ? "P2 was just brought here" : null;
+			if (why == null && lift != null && SafeSpot.Danger(at) != null)
+			{
+				Plugin.Log.LogInfo($"[Hazard fix] P2 stays at P1's spot {at}: P1 rides the lift '{lift.name}', whose own damagers don't count");
+			}
+			// Which remembered footing: the one nearest P1. With P1 down, nearest P1's cocoon (where P2 must go anyway,
+			// and a footing checked when it was placed), else nearest the room's hazard respawn. Not nearest P2's spot
+			// before the move: after a hazard death that is where the hazard killed her, so the nearest footing was the
+			// bottom of the spike pit she had just died in (Arborium_05, 2026-12-18).
+			Vector3 near;
+			string nearWhat;
+			if (!down && p1 != null)
+			{
+				near = p1.transform.position;
+				nearWhat = "P1";
+			}
+			else if (down && cocoonActive() && cocoonForP1() && cocoonHere())
+			{
+				near = cocoonPos();
+				nearWhat = "P1's cocoon";
+			}
+			else if (down && SafeSpot.GetRoomRespawn(out near))
+			{
+				nearWhat = "the room's hazard respawn";
+			}
+			else
+			{
+				near = before;
+				nearWhat = "P2's spot before the move";
+			}
 			if (why == null || !SafeSpot.Nearest(p2, near, out Vector3 safe))
 			{
 				return;
@@ -647,7 +758,7 @@ internal static class P2ReturnPatch
 				rb.linearVelocity = Vector2.zero;
 			}
 			lastSpot = safe;
-			Plugin.Log.LogInfo($"[Hazard fix] P2 goes to a safe footing {safe} instead of {at} ({why})");
+			Plugin.Log.LogInfo($"[Hazard fix] P2 goes to a safe footing {safe} instead of {at} ({why}; the footing nearest {nearWhat} {near})");
 		}
 		catch (Exception e)
 		{

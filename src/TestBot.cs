@@ -8,6 +8,7 @@
 // en el juego de acciones de P2 (copiado del de P1) y se aprieta ese control.
 // Modo: [Debug] TestBot en el cfg, o al vuelo el archivo SilksongCoopFixes.testbot.txt en BepInEx/config
 // (primera palabra: Off, Follow o StayOnEnemy); si el archivo existe, manda sobre el cfg.
+// Tecla [Debug] TestBotKey (F3 por defecto): alterna Off/Follow escribiendo ese archivo, con un aviso breve en pantalla.
 using System;
 using System.IO;
 using System.Collections.Generic;
@@ -25,6 +26,7 @@ internal enum BotMode { Off, Follow, StayOnEnemy }
 internal static class TestBot
 {
 	internal static ConfigEntry<BotMode> Mode;
+	internal static ConfigEntry<KeyCode> ToggleKey;
 
 	// Archivo de modo al vuelo.
 	private static string filePath;
@@ -32,6 +34,7 @@ internal static class TestBot
 	private static bool fileSeen;
 	private static DateTime fileStamp;
 	private static BotMode? fileMode;
+	private static BotMode? keyMode; // solo si la tecla no pudo escribir el archivo; manda sobre el cfg cuando no hay archivo
 	private static BotMode effective = BotMode.Off;
 
 	// Reflexión (una vez, perezosa).
@@ -61,20 +64,31 @@ internal static class TestBot
 	private static float nextEnemyRefresh;
 	private static float nextStatusLog;
 
+	// Aviso en pantalla tras la tecla.
+	private const string ToastFollow = "Bot P2: Follow", ToastOff = "Bot P2: Off";
+	private static float toastUntil;
+	private static GUIContent toastText;
+	private static GUIContent toastFollow, toastOff;
+	private static GUIStyle toastStyle;
+
 	private static string FilePath => Path.Combine(BepInEx.Paths.ConfigPath, "SilksongCoopFixes.testbot.txt");
 
 	internal static void Tick()
 	{
 		float now = Time.unscaledTime;
+		if (ToggleKey != null && ToggleKey.Value != KeyCode.None && BepInEx.UnityInput.Current.GetKeyDown(ToggleKey.Value))
+		{
+			OnKey(now);
+		}
 		if (now >= nextFileCheck)
 		{
 			nextFileCheck = now + 1f;
 			CheckFile();
 		}
-		BotMode want = fileMode ?? (Mode != null ? Mode.Value : BotMode.Off);
+		BotMode want = fileMode ?? keyMode ?? (Mode != null ? Mode.Value : BotMode.Off);
 		if (want != effective)
 		{
-			Plugin.Log.LogInfo($"[Test bot] mode {effective} -> {want} ({(fileMode.HasValue ? "file" : "config")})");
+			Plugin.Log.LogInfo($"[Test bot] mode {effective} -> {want} ({(fileMode.HasValue ? "file" : keyMode.HasValue ? "key" : "config")})");
 			effective = want;
 		}
 		if (effective == BotMode.Off)
@@ -133,6 +147,71 @@ internal static class TestBot
 		Brain(now);
 	}
 
+	// Tecla: Off -> Follow; cualquier otro modo (también StayOnEnemy) -> Off. Se guarda en el archivo para que sobreviva a un reinicio.
+	private static void OnKey(float now)
+	{
+		BotMode next = effective == BotMode.Off ? BotMode.Follow : BotMode.Off;
+		if (filePath == null)
+		{
+			filePath = FilePath;
+		}
+		Plugin.Log.LogInfo($"[Test bot] key {ToggleKey.Value}: {effective} -> {next}");
+		bool written = false;
+		try
+		{
+			File.WriteAllText(filePath, next.ToString() + Environment.NewLine);
+			written = true;
+		}
+		catch (Exception e)
+		{
+			Plugin.Log.LogWarning("[Test bot] can't write " + filePath + ", the key's choice applies until a restart only: " + e.Message);
+		}
+		fileMode = next;
+		keyMode = written ? (BotMode?)null : next;
+		// Que CheckFile no lo relea como cambio. Si no se pudo escribir y no hay archivo, CheckFile pondrá fileMode = null y keyMode toma el relevo.
+		if (File.Exists(filePath))
+		{
+			fileSeen = true;
+			fileStamp = File.GetLastWriteTimeUtc(filePath);
+		}
+		if (toastFollow == null)
+		{
+			toastFollow = new GUIContent(ToastFollow);
+			toastOff = new GUIContent(ToastOff);
+		}
+		toastText = next == BotMode.Follow ? toastFollow : toastOff;
+		toastUntil = now + 2.5f;
+	}
+
+	// Llamado desde Plugin.OnGUI: aviso centrado arriba durante 2,5 s tras la tecla.
+	internal static void OnGUI()
+	{
+		if (Time.unscaledTime >= toastUntil || toastText == null)
+		{
+			return;
+		}
+		Event ev = Event.current;
+		if (ev == null || ev.type != EventType.Repaint)
+		{
+			return;
+		}
+		if (toastStyle == null)
+		{
+			// Sin TextAnchor/FontStyle (su ensamblado no está referenciado): se centra a mano con CalcSize.
+			toastStyle = new GUIStyle(GUI.skin.label) { wordWrap = false };
+		}
+		float scale = Screen.height / 1080f;
+		toastStyle.fontSize = Mathf.Max(12, Mathf.RoundToInt(28f * scale));
+		Vector2 sz = toastStyle.CalcSize(toastText);
+		float x = (Screen.width - sz.x) * 0.5f;
+		float y = 60f * scale;
+		float shadow = Mathf.Max(1f, 2f * scale);
+		toastStyle.normal.textColor = Color.black;
+		GUI.Label(new Rect(x + shadow, y + shadow, sz.x, sz.y), toastText, toastStyle);
+		toastStyle.normal.textColor = Color.white;
+		GUI.Label(new Rect(x, y, sz.x, sz.y), toastText, toastStyle);
+	}
+
 	private static void CheckFile()
 	{
 		if (filePath == null)
@@ -172,6 +251,7 @@ internal static class TestBot
 		if (word.Length > 0 && Enum.TryParse(word, true, out BotMode m) && Enum.IsDefined(typeof(BotMode), m) && !char.IsDigit(word[0]))
 		{
 			fileMode = m;
+			keyMode = null;
 		}
 		else
 		{

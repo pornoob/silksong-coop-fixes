@@ -33,6 +33,8 @@ internal static class HitFixPatch
 		inP2 = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(AccessTools.TypeByName("SilksongCoop.PlayerContext"), "InP2"));
 	}
 
+	internal static float GapTo(HeroController h, GameObject go) => Gap(h, go);
+
 	// Distance from a hero's body to the damager (0 or less = touching). 99 if unknown.
 	private static float Gap(HeroController h, GameObject go)
 	{
@@ -251,6 +253,28 @@ internal static class HitFixPatch
 			{
 				return true;
 			}
+			// A multi-hit sequence belongs to one hero (MultiHitSequence.cs): its follow-ups never hit the other.
+			if (Enabled.Value && hazardType != HazardType.SINK && WoundStartFix.Enabled != null && WoundStartFix.Enabled.Value && MultiHitSequence.Count > 0)
+			{
+				MultiHitSequence.Verdict v = MultiHitSequence.Decide(__instance, go, out HeroController owner);
+				if (v == MultiHitSequence.Verdict.Suppress)
+				{
+					return false;
+				}
+				if (v == MultiHitSequence.Verdict.Move)
+				{
+					redirecting = true;
+					try
+					{
+						owner.TakeDamage(go, damageSide, damageAmount, hazardType, damagePropertyFlags);
+					}
+					finally
+					{
+						redirecting = false;
+					}
+					return false;
+				}
+			}
 			bool isP2 = __instance == p2;
 			HeroController other = isP2 ? p1 : p2;
 			float gapThis = Gap(__instance, go);
@@ -270,9 +294,15 @@ internal static class HitFixPatch
 				wormThis = WormGap(__instance, go, out nearThis);
 				wormOther = WormGap(other, go, out nearOther);
 			}
-			// Only one in the sand: that one. Both or neither: the one closer to the worm (by 1 unit or more).
+			// A worm grab in progress: the hit goes to the hero the worm grabbed (WormContext), never elsewhere.
+			// (Its "worm gap" is to the scene's single Hero Damager, 100+ units from both, and the grabbed hero is
+			// dragged below the sand trigger, so "in sand" reads false for her: both tests sent it to the wrong one.)
+			HeroController wormTarget = null;
+			bool wormKnown = hazardType == HazardType.SINK && WormContextPatch.SinkTarget(go, out wormTarget);
+			// Otherwise: only one in the sand: that one. Both or neither: the one closer to the worm (by 1 unit or more).
 			bool wrongSink = hazardType == HazardType.SINK
-				&& ((!sandThis && sandOther) || (sandThis == sandOther && wormOther + 1f < wormThis));
+				&& (wormKnown ? (__instance != wormTarget && other == wormTarget)
+					: ((!sandThis && sandOther) || (sandThis == sandOther && wormOther + 1f < wormThis)));
 			// Direct hits (DamageHeroDirectly: steam, fog, some slashes) always land on P1. If P1 isn't touching the
 			// source and P2 is touching it or right next to it (1.5 units) and clearly nearer (1 unit or more), it was P2's.
 			// (Both far away, e.g. 40 vs 25 units in Song_10, means the gap can't tell: leave it on P1.)
@@ -298,7 +328,7 @@ internal static class HitFixPatch
 				Plugin.Log.LogInfo($"[Hit] P1 TakeDamage {damageAmount} from '{src}' ({hazardType}); gap P1 {gapThis:F2}, P2 {gapOther:F2}; P2 context {context}; P1 can take damage {__instance.CanTakeDamage()}; via {string.Join(" < ", frames)}");
 			}
 			if (wrong || hazardType == HazardType.SINK)
-			Plugin.Log.LogInfo($"[Hit] {who} TakeDamage {damageAmount} from '{src}' ({hazardType}); gap {who} {gapThis:F2}, other {gapOther:F2}; in sand {who} {sandThis}, other {sandOther}; worm gap {who} {wormThis:F1} ('{nearThis}'), other {wormOther:F1} ('{nearOther}'); P2 context {context}" + (wrong ? " -> WRONG PLAYER" + (wrongDirect ? " (direct hit)" : "") + ", giving it to " + (isP2 ? "P1" : "P2") : ""));
+			Plugin.Log.LogInfo($"[Hit] {who} TakeDamage {damageAmount} from '{src}' ({hazardType}); gap {who} {gapThis:F2}, other {gapOther:F2}; in sand {who} {sandThis}, other {sandOther}; worm gap {who} {wormThis:F1} ('{nearThis}'), other {wormOther:F1} ('{nearOther}'); P2 context {context}" + (wormKnown ? $"; worm grabbed {(wormTarget == p2 ? "P2" : "P1")}" : "") + (wrong ? " -> WRONG PLAYER" + (wrongDirect ? " (direct hit)" : "") + ", giving it to " + (isP2 ? "P1" : "P2") : ""));
 			if (!wrong)
 			{
 				return true;
