@@ -13,12 +13,15 @@ para *Hollow Knight: Silksong* (GOG 1.0.30000). No reemplaza al mod: lo parchea 
 - **Golpes:** van a la jugadora que corresponde, también el vapor, la niebla y otros golpes "directos" del juego.
 - **Engranajes:** P2 ya no queda pegada sin control al tocarlos; los engranajes móviles que quedaban quietos tras golpear a P2 vuelven a moverse.
 - **Látigos y golpes de varios impactos:** la herida va a quien toca el golpe; si toca a las dos, las dos reciben daño y el enemigo sigue con su objetivo.
-- **Gusanos de arena:** agarran a la jugadora que está en la arena.
+- **Gusanos de arena:** cada jugadora tiene su propio agarre (copia del dañador para P2), así que el gusano agarra a quien lo tocó y puede agarrar a las dos a la vez (`Combat.WormDamagerForP2`). La cámara se queda con P1 mientras P2 está fuera de juego.
+- **Sin tirones cuando P2 cae:** se saltan las pausas de impacto mientras P2 cae en un peligro (`Camera.NoHitStopWhenP2Falls`) y el capullo se dibuja directo, sin copiar y desarmar el prefab del juego en cada muerte (`Fixes.CocoonWithoutPrefabCopy`).
+- **Ascensores de jaula:** esperan unos segundos a la otra jugadora, entre quien entre primero, y luego parten con quien esté dentro (`Fixes.CageLiftWaitSeconds`).
 - **Peligros:** pisadas seguras para reaparecer (nunca dentro del terreno ni sobre púas); P2 revive a P1 en un banco y se sienta con el mismo botón.
 - **Túneles:** si una jugadora está dentro de un túnel y la otra fuera, se ven las dos (sin cortina negra ni recuadro).
 - **Zonas enmascaradas:** con una jugadora dentro y otra fuera, la máscara inversa de la zona ya no tapa a la de fuera (`Fixes.InverseMaskFix`).
 - **Oscuridad de P1:** se destraba la viñeta de P1 cuando queda en su estado de muerte por peligro y la pantalla queda casi negra fuera de las zonas oscuras (`Fixes.VignetteFix`; sin confirmar en juego).
-- **Mandos:** P2 recupera su mando apretando un botón si se apagó.
+- **Mandos:** P2 recupera su mando apretando un botón si se apagó; el plugin nunca le cambia el mando a P1 (el orden lo decide Steam Input).
+- **Entregas de los mensajeros (opcional, apagado):** `Comfort.DeliveriesDontBreak` hace que el encargo no se dañe por golpes ni por tiempo.
 - **Agua y planeo:** vigilantes para no quedar trabadas.
 - **Bestia Campana:** las dos montadas durante el viaje.
 - **Compatibilidad con la actualización del juego del 12-dic-2026:** reaplica los parches de True Local Co-op que la actualización rompió (agua de P2, daño y muerte de P2, muerte de P1 caída) y evita sus errores rojos al arrancar.
@@ -43,7 +46,9 @@ Todo queda en `BepInEx/LogOutput.log` con etiquetas: `[Hit]`, `[Worm]`, `[Rescue
 `[Float fix]`, `[HUD spool]`, `[Pad claim]`, `[Bell ride]`.
 
 Diagnósticos extra en la sección `[Debug]` del .cfg, apagados por defecto: `MemoryLog` (`[Mem]`, `[Alloc]`), `DarkLog`
-(`[Dark diag]`), `VignetteLog` (viñeta de P1) y `MapLog` (`[Map diag]`, `[Map fix]`). Apagados no parchean ni miden nada.
+(`[Dark diag]`), `VignetteLog` (viñeta de P1), `MapLog` (`[Map diag]`, `[Map fix]`), `HeroPhysicsTrace` (`[Trace]`) y `HitchLog`
+(`[Hit-stop]`, tiempo de armado del capullo). Apagados no parchean ni miden nada. `TestBot`/`TestBotKey` (bot de prueba
+para P2) también vienen apagados.
 
 ## Notas
 - `decomp/` (código descompilado del juego y del mod) queda fuera del repositorio: no es nuestro.

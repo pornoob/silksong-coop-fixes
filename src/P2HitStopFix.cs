@@ -16,6 +16,8 @@ namespace SilksongCoopCamera;
 internal static class P2HitStopFix
 {
 	internal static ConfigEntry<bool> Enabled;
+	internal static ConfigEntry<bool> LogOn;
+	internal static bool Logging => LogOn != null && LogOn.Value;
 	internal static bool InP2Recover;
 	private static float lastFall = -100f;
 	private static float nextHitch, nextScale;
@@ -48,7 +50,7 @@ internal static class P2HitStopFix
 	// Diagnostic: with P2 falling, what still stalls the game? A real long frame, or time slowed by something else.
 	internal static void Tick()
 	{
-		if (Enabled == null || !Enabled.Value || !P2Falling())
+		if (!Logging || Enabled == null || !Enabled.Value || !P2Falling())
 		{
 			return;
 		}
@@ -115,9 +117,12 @@ internal static class P2HitStopPatch
 		{
 			return true;
 		}
-		HutongGames.PlayMaker.Fsm exec = HutongGames.PlayMaker.FsmExecutionStack.ExecutingFsm;
-		string who = exec != null ? $"FSM '{(exec.GameObject != null ? exec.GameObject.name : "?")}/{exec.Name}' state '{exec.ActiveStateName}'" : "code";
-		Plugin.Log.LogInfo($"[Hit-stop] pause of {rampDownTime + waitTime + rampUpTime:F2}s (speed {targetSpeed:F2}) asked by {who}; P2 context {inP2}, P2 falling {falling}: {(falling ? "skipped" : "kept")}");
+		if (P2HitStopFix.Logging)
+		{
+			HutongGames.PlayMaker.Fsm exec = HutongGames.PlayMaker.FsmExecutionStack.ExecutingFsm;
+			string who = exec != null ? $"FSM '{(exec.GameObject != null ? exec.GameObject.name : "?")}/{exec.Name}' state '{exec.ActiveStateName}'" : "code";
+			Plugin.Log.LogInfo($"[Hit-stop] pause of {rampDownTime + waitTime + rampUpTime:F2}s (speed {targetSpeed:F2}) asked by {who}; P2 context {inP2}, P2 falling {falling}: {(falling ? "skipped" : "kept")}");
+		}
 		if (!falling)
 		{
 			return true; // an ordinary hit on P2: her hit-stop stays

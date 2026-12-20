@@ -16,7 +16,7 @@ using UnityEngine;
 
 namespace SilksongCoopCamera;
 
-[BepInPlugin("silksongcoop.camera.lookahead", "Silksong Coop Fixes", "0.3.9")]
+[BepInPlugin("silksongcoop.camera.lookahead", "Silksong Coop Fixes", "0.4.0")]
 [BepInDependency("silksongcoop")]
 public class Plugin : BaseUnityPlugin
 {
@@ -69,7 +69,8 @@ public class Plugin : BaseUnityPlugin
 		MemoryLog = Config.Bind("Debug", "MemoryLog", false, "Diagnosis: logs memory figures ([Mem]) every minute and after each room change, and managed allocations per plugin callback ([Alloc], [Alloc startup]), to hunt a leak. The object census after a room change can cause a short hitch. Off: nothing is patched or measured.");
 		DarkDiag.On = Config.Bind("Debug", "DarkLog", false, "Diagnosis: log what dark covers hide the area around P2.");
 		VignetteFix.LogOn = Config.Bind("Debug", "VignetteLog", false, "Diagnosis: dump P1's darkness vignette FSM once and log who switches it into its hazard-death state. The entry hook is applied at game start (turning it on needs a restart). The fix itself is Fixes.VignetteFix.");
-		HeroTrace.Enabled = Config.Bind("Debug", "HeroPhysicsTrace", true, "Diagnosis: trace what changes each player's body, collider, gravity and control ([Trace]): rare changes (body type, collider, layer overrides, teleports), suspicious callers (the other player's FSM, a menu or map open, the wrong player context) and who opens/closes the quick map, inventory or pause menu are logged live (at most 10 lines a minute besides the menu events); the rest goes to a ring of 80 events dumped when a player is rescued out of the room, from under the sand or out of the terrain. The hooks are applied at game start (turning it on needs a restart).");
+		HeroTrace.Enabled = Config.Bind("Debug", "HeroPhysicsTrace", false, "Diagnosis: trace what changes each player's body, collider, gravity and control ([Trace]): rare changes (body type, collider, layer overrides, teleports), suspicious callers (the other player's FSM, a menu or map open, the wrong player context) and who opens/closes the quick map, inventory or pause menu are logged live (at most 10 lines a minute besides the menu events); the rest goes to a ring of 80 events dumped when a player is rescued out of the room, from under the sand or out of the terrain. The hooks are applied at game start (turning it on needs a restart).");
+		P2HitStopFix.LogOn = Config.Bind("Debug", "HitchLog", false, "Diagnosis: while P2 is being taken by a hazard, log every game pause asked for ([Hit-stop]), frames longer than 60 ms and a slowed time scale; and how long each cocoon takes to build ([Cocoon]). The cocoon timing hook is applied at game start (turning it on needs a restart).");
 		MapDiag.On = Config.Bind("Debug", "MapLog", false, "Diagnosis: log why a player can't open the quick map or the inventory ([Map diag]) and the quick map controller's state changes ([Map fix]). The [Map diag] hooks are applied at game start (needs a restart).");
 		InverseMaskFix.On = Config.Bind("Fixes", "InverseMaskFix", true, "With one player inside a masked area and the other outside, hide the area's inverse mask so the player outside can see her part of the room.");
 		VignetteFix.On = Config.Bind("Fixes", "VignetteFix", true, "Unstick P1's darkness vignette when its controller stays in its hazard-death state (the screen stayed mostly black outside dark zones).");
@@ -82,7 +83,7 @@ public class Plugin : BaseUnityPlugin
 		SlideFix.Enabled = Config.Bind("Fixes", "SlideOnePlayer", true, "Snow slides, safety guard: a slide carries one hero and is never handed to the other mid-slide; the slides themselves serve P1 (while P1 is up they ignore P2's body, unless SlideP2Own gives P2 her own), the mod's cutscene follow doesn't pull P2 to P1 while P1 slides, and the mod's stuck watchdog doesn't free P2 while she slides. Off: game and mod behaviour (P2 reaching P1's slide could leave both players stuck without control); SlideP2Own is then off too.");
 		SlideFix.P2Own = Config.Bind("Fixes", "SlideP2Own", true, "Snow slides: P2 slides on her own, with her pad steering and jumping off, also on the same slide as P1 at the same time (each slide gets an invisible copy that serves only P2, in P2's context). Interrupts from one player don't end the other's slide, and the game's slide checks (wall jump, mantle, float) answer per player. Needs SlideOnePlayer. Off: P2 walks over slides while P1 is up.");
 		TestBot.Mode = Config.Bind("Debug", "TestBot", BotMode.Off, "Debug only. A simple bot plays P2 through a fake pad: Follow walks after P1 and attacks nearby enemies; StayOnEnemy walks onto the nearest enemy and stands there without attacking. P2's real pad is ignored while this is on.");
-		TestBot.ToggleKey = Config.Bind("Debug", "TestBotKey", KeyCode.F3, "Key that switches the test bot between Off and Follow (None = no key). It writes SilksongCoopFixes.testbot.txt, so the choice survives a restart.");
+		TestBot.ToggleKey = Config.Bind("Debug", "TestBotKey", KeyCode.None, "Key that switches the test bot between Off and Follow (None = no key). It writes SilksongCoopFixes.testbot.txt, so the choice survives a restart.");
 		GcGuard = Config.Bind("Debug", "GcGuard", true, "If the game's own collector gets stuck (heap far above its threshold and no collection for a while), force a collection, so the heap can't balloon by gigabytes.");
 		bool camera = Box.Init();
 		var harmony = new Harmony("silksongcoop.camera.lookahead");

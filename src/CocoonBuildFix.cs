@@ -68,7 +68,7 @@ internal static class CocoonBuildTimePatch
 {
 	private static MethodBase TargetMethod() => CocoonBuildFix.CocoonType != null ? AccessTools.Method(CocoonBuildFix.CocoonType, "Build") : null;
 
-	private static bool Prepare() => TargetMethod() != null;
+	private static bool Prepare() => P2HitStopFix.Logging && TargetMethod() != null;
 
 	private static void Prefix(out long __state) => __state = Stopwatch.GetTimestamp();
 
