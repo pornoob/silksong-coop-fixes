@@ -41,6 +41,8 @@ internal static class PadClaimPatch
 	private static bool p1Confirmed;
 	private static InputDevice p1Watched;
 	private static ulong p1WatchedTick;
+	private static InputDevice staleP1;
+	private static ulong staleP1Tick;
 	private static float lastP1Input;
 	// Pads WE added to P1's ExcludeDevices (never P2's pad, which the mod excludes), and on which action set.
 	private static readonly List<InputDevice> locked = new List<InputDevice>();
@@ -133,8 +135,30 @@ internal static class PadClaimPatch
 			}
 			var fresh = pads.FindAll(d => !seen.Contains(d));
 			bool firstTime = seen.Count == 0;
+			// Real pads came or went (not the test bot's fake pad): Steam Input may have reordered the controllers, so
+			// the pad P1 was confirmed on may now belong to someone else. Forget it; it is learned again when both
+			// players are seen playing on their own pads. Which controller feeds which pad is Steam's business.
+			bool realChange = false;
+			foreach (var d in fresh)
+			{
+				if (d.Name != BotPadName) realChange = true;
+			}
+			foreach (var d in seen)
+			{
+				if (d != null && d.Name != BotPadName && !pads.Contains(d)) realChange = true;
+			}
 			seen.Clear();
 			foreach (var d in pads) seen.Add(d);
+			if (realChange && !firstTime && (p1Confirmed || p1Home != null))
+			{
+				// The pad P1 was on may now be an empty seat: it is not "P1's known pad" until it speaks again.
+				staleP1 = p1Prev;
+				staleP1Tick = p1Prev != null ? p1Prev.LastInputTick : 0;
+				p1Confirmed = false;
+				p1Home = null;
+				p2Old = null;
+				Plugin.Log.LogInfo("[Pad claim] the controller list changed: P1's pad is learned again (until then any pad that isn't P2's moves P1)");
+			}
 			InputDevice chosen = (InputDevice)p2DeviceProp.GetValue(null);
 			if (!asked && p1Confirmed && p1Home != null && p1Home.IsAttached && chosen == p1Home)
 			{
@@ -479,7 +503,11 @@ internal static class PadClaimPatch
 			// P1's known pad: the confirmed/remembered one, else (not confirmed) the one P1 was using last frame
 			// (this frame's may already be the free pad P2 is pressing).
 			InputDevice known = p1Home;
-			if (known == null && !p1Confirmed && p1Prev != null && p1Prev != InputDevice.Null && p1Prev.IsAttached && p1Prev != p2)
+			if (staleP1 != null && (p1Prev != staleP1 || staleP1.LastInputTick != staleP1Tick))
+			{
+				staleP1 = null; // P1 moved on, or that pad gave input again
+			}
+			if (known == null && !p1Confirmed && p1Prev != null && p1Prev != InputDevice.Null && p1Prev.IsAttached && p1Prev != p2 && p1Prev != staleP1)
 			{
 				known = p1Prev;
 			}

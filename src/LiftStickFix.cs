@@ -32,6 +32,7 @@ internal static class LiftStickFix
 {
 	internal static ConfigEntry<bool> Enabled;
 	internal static ConfigEntry<bool> CageTakesP2;
+	internal static ConfigEntry<float> CageWait;
 
 	private struct Entry
 	{
@@ -167,6 +168,8 @@ internal static class LiftStickFix
 			Rebuild();
 		}
 
+		WaitTick(handle);
+
 		// Tracked every frame (one reference compare) so a boarding seen while P2 was away is never acted on late.
 		Transform boardedLift = P1BoardedUnderstore();
 		HeroController p2 = Coop.P2Exists() ? Coop.P2Hero() : null;
@@ -240,6 +243,213 @@ internal static class LiftStickFix
 			{
 				Leave(stick);
 			}
+		}
+	}
+
+	// ---- Cage lifts wait a moment for the other player ------------------------------------------------------------
+	// In the game a door cage shuts and leaves the instant the hero steps in. With two players: whoever steps in first,
+	// the cage holds for CageWait seconds; it leaves at once when the other one is in too, and when the time is up it
+	// leaves with whoever is inside (P2 alone: without the lift's camera pan, which belongs to P1's ride). Stepping out
+	// cancels. P1's boarding arrives as LiftControl.MoveToNextStop (prefix below); P2's is seen here, because her body is
+	// kept away from the cage's trigger while P1 is outside (KeepP2Out).
+	private static LiftControl waitCage;
+	private static Collider2D[] waitZone;
+	private static float waitUntil;
+	private static bool waitBypass, waitNoCamera;
+	private static readonly HashSet<LiftControl> p2InCage = new HashSet<LiftControl>();
+	private static int waitScene = -1;
+	private static float waitSeedUntil;
+	private static HeroController waitP1Hero;
+	private static Collider2D waitP1Body;
+
+	internal static bool WaitBypass => waitBypass;
+	internal static bool WaitNoCamera => waitNoCamera;
+
+	// Both players up and about, option on: only then is there anyone to wait for.
+	private static bool WaitUsable(out HeroController p1, out HeroController p2)
+	{
+		p1 = null;
+		p2 = null;
+		if (Enabled == null || !Enabled.Value || CageWait == null || CageWait.Value <= 0f || !Coop.Bind() || !Look() || !LookCage() || !Coop.P2Exists())
+		{
+			return false;
+		}
+		p1 = HeroController.UnsafeInstance;
+		p2 = Coop.P2Hero();
+		if (p1 == null || p2 == null || p1 == p2 || !p2.gameObject.activeInHierarchy || p1Down() || p2Parked() || p2Down())
+		{
+			return false;
+		}
+		return !p1.cState.dead && !p1.cState.hazardDeath && !p1.cState.hazardRespawning && !p2.cState.dead && !p2.cState.hazardDeath && !p2.cState.hazardRespawning;
+	}
+
+	private static Collider2D[] CageZone(LiftControl cage)
+	{
+		for (int i = 0; i < sticks.Length; i++)
+		{
+			if (sticks[i].Cage == cage && sticks[i].Colliders != null)
+			{
+				return sticks[i].Colliders;
+			}
+		}
+		return null;
+	}
+
+	// From the prefix on LiftControl.MoveToNextStop: false = the cage holds, WaitTick sends it off later.
+	internal static bool WaitAllows(LiftControl cage)
+	{
+		if (waitBypass || cage == null || !WaitUsable(out HeroController p1, out HeroController p2))
+		{
+			return true;
+		}
+		Collider2D[] zone = CageZone(cage);
+		if (zone == null || liftMoving(cage) != null)
+		{
+			return true;
+		}
+		// By touch, not by body centre: the trigger fires on first contact, with the centre still outside.
+		Vector2 p1Point = BodyPoint(p1, ref waitP1Hero, ref waitP1Body);
+		bool p1In = Touches(zone, p1Point, waitP1Body);
+		Vector2 p2Pt = P2Point(p2);
+		bool p2In = Touches(zone, p2Pt, body);
+		if (p1In == p2In)
+		{
+			if (waitCage == cage)
+			{
+				waitCage = null; // both in: off it goes
+			}
+			return true; // both in, or nobody (called by something else): as the game does it
+		}
+		if (waitCage != cage)
+		{
+			WaitStart(cage, zone, p1In ? "P1" : "P2");
+		}
+		return false;
+	}
+
+	private static void WaitStart(LiftControl cage, Collider2D[] zone, string who)
+	{
+		waitCage = cage;
+		waitZone = zone;
+		waitUntil = Time.time + CageWait.Value;
+		Plugin.Log.LogInfo($"[Lift] cage '{CageName(cage)}': {who} stepped in, waiting {CageWait.Value:F1}s for the other player");
+	}
+
+	private static void WaitGo(LiftControl cage, bool p1In, string why)
+	{
+		waitCage = null;
+		Plugin.Log.LogInfo($"[Lift] cage '{CageName(cage)}': leaving ({why}; P1 {(p1In ? "inside" : "outside")})");
+		waitBypass = true;
+		waitNoCamera = !p1In;
+		try
+		{
+			cage.MoveToNextStop();
+		}
+		finally
+		{
+			waitBypass = false;
+			waitNoCamera = false;
+		}
+	}
+
+	private static void WaitTick(int scene)
+	{
+		if (scene != waitScene)
+		{
+			waitScene = scene;
+			waitCage = null;
+			p2InCage.Clear();
+			waitSeedUntil = Time.time + 1f; // whoever starts the scene inside a cage did not just step in
+		}
+		bool usable = WaitUsable(out HeroController p1, out HeroController p2);
+		if (waitCage != null)
+		{
+			LiftControl cage = waitCage;
+			if (cage == null || !cage.isActiveAndEnabled || liftMoving(cage) != null)
+			{
+				waitCage = null; // gone, or something else moved it
+			}
+			else
+			{
+				HeroController h1 = HeroController.UnsafeInstance;
+				bool p1In = false, p2In = false;
+				if (h1 != null)
+				{
+					Vector2 pt = BodyPoint(h1, ref waitP1Hero, ref waitP1Body);
+					p1In = Touches(waitZone, pt, waitP1Body);
+				}
+				if (usable)
+				{
+					Vector2 pt = P2Point(p2);
+					p2In = Touches(waitZone, pt, body);
+				}
+				if (!usable)
+				{
+					// The other player is no longer there to wait for (down, parked, gone): what the game would have done.
+					if (p1In)
+					{
+						WaitGo(cage, true, "nobody to wait for");
+					}
+					else
+					{
+						waitCage = null;
+					}
+				}
+				else if (!p1In && !p2In)
+				{
+					waitCage = null;
+					Plugin.Log.LogInfo($"[Lift] cage '{CageName(cage)}': wait cancelled, nobody inside");
+				}
+				else if (p1In && p2In)
+				{
+					WaitGo(cage, true, "both inside");
+				}
+				else if (Time.time >= waitUntil)
+				{
+					WaitGo(cage, p1In, "waited long enough");
+				}
+			}
+		}
+		if (!usable)
+		{
+			// Not a reason to forget who is standing where: when both are back, the first moments only take note,
+			// so a P2 already inside a cage does not count as just stepping in.
+			waitSeedUntil = Time.time + 0.5f;
+			return;
+		}
+		// P2 stepping into a still cage with P1 outside: nothing in the game sees it (KeepP2Out), so it is seen here.
+		Vector2 p2Point = P2Point(p2);
+		bool seeding = Time.time < waitSeedUntil;
+		for (int i = 0; i < sticks.Length; i++)
+		{
+			LiftControl cage = sticks[i].Cage;
+			if (cage == null || sticks[i].Colliders == null || doorTrigger(cage) == null)
+			{
+				continue; // only cages that leave by themselves when stepped into
+			}
+			bool inNow = InZone(sticks[i].Colliders, p2Point);
+			if (!inNow)
+			{
+				p2InCage.Remove(cage);
+				continue;
+			}
+			if (!p2InCage.Add(cage) || seeding)
+			{
+				continue; // was in already (rode here, or the scene started so)
+			}
+			if (waitCage != null || !cage.isActiveAndEnabled || liftMoving(cage) != null || !p2.cState.onGround)
+			{
+				if (!p2.cState.onGround)
+				{
+					p2InCage.Remove(cage); // counted once she lands inside
+				}
+				continue;
+			}
+			if (InZone(sticks[i].Colliders, BodyPoint(p1, ref waitP1Hero, ref waitP1Body)))
+			{
+				continue; // P1 is in: her own boarding handles it
+			}
+			WaitStart(cage, sticks[i].Colliders, "P2");
 		}
 	}
 
@@ -737,5 +947,42 @@ internal static class LiftGateP2Patch
 		}
 		__result = true;
 		return false;
+	}
+}
+
+// Cage lifts hold a moment for the other player (see LiftStickFix.WaitAllows / WaitTick).
+[HarmonyPatch(typeof(LiftControl), nameof(LiftControl.MoveToNextStop))]
+internal static class LiftWaitPatch
+{
+	private static bool failedOnce;
+
+	private static bool Prefix(LiftControl __instance)
+	{
+		try
+		{
+			return LiftStickFix.WaitAllows(__instance);
+		}
+		catch (Exception e)
+		{
+			if (!failedOnce)
+			{
+				failedOnce = true;
+				Plugin.Log.LogWarning("[Lift] cage wait failed, cages leave at once as in the game: " + e);
+			}
+			return true;
+		}
+	}
+}
+
+// The cage leaving with P2 alone must not pan the camera away with it: that pan is for the ride P1 is on.
+[HarmonyPatch(typeof(LiftControl), nameof(LiftControl.MoveToStop), typeof(int), typeof(bool))]
+internal static class LiftWaitCameraPatch
+{
+	private static void Prefix(ref bool isControllingCamera)
+	{
+		if (LiftStickFix.WaitNoCamera)
+		{
+			isControllingCamera = false;
+		}
 	}
 }
