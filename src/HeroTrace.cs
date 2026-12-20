@@ -862,12 +862,26 @@ internal static class HeroTraceActionPatches
 
 	private static bool Prepare() => HeroTrace.Wanted();
 
+	// Like AccessTools.TypeByName, without its warning when the type doesn't exist.
+	private static Type Quiet(string fullName)
+	{
+		foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+		{
+			Type t = asm.GetType(fullName, false);
+			if (t != null)
+			{
+				return t;
+			}
+		}
+		return null;
+	}
+
 	private static IEnumerable<MethodBase> TargetMethods()
 	{
 		var missing = new List<string>();
 		foreach (string name in Actions)
 		{
-			Type t = AccessTools.TypeByName("HutongGames.PlayMaker.Actions." + name) ?? AccessTools.TypeByName(name);
+			Type t = Quiet("HutongGames.PlayMaker.Actions." + name) ?? Quiet(name);
 			if (t == null || !typeof(FsmStateAction).IsAssignableFrom(t))
 			{
 				missing.Add(name);
@@ -875,7 +889,8 @@ internal static class HeroTraceActionPatches
 			}
 			foreach (string m in new[] { "OnEnter", "OnUpdate", "OnExit" })
 			{
-				MethodInfo mi = AccessTools.DeclaredMethod(t, m, Type.EmptyTypes);
+				// Plain reflection: AccessTools logs a warning for every action that doesn't declare the method.
+				MethodInfo mi = t.GetMethod(m, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly, null, Type.EmptyTypes, null);
 				if (mi != null && !mi.IsAbstract) yield return mi;
 			}
 		}
