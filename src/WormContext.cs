@@ -1,39 +1,46 @@
 // Los gusanos de la arena (Sands of Karak, Coral_*).
 //
-// Cómo funciona en el juego (bundle de la escena Coral_02 + asm.cs, 2026-12-19):
+// Cómo funciona en el juego (bundles de Coral_02 / Coral_27 + asm.cs, 2026-12-19/20):
 //  - Los gusanos que salen son RangeAttacker / RangeAttackGroup (C#, sin FSM). Salen cuando un objeto contado por su
 //    TrackTriggerObjects ('Active Region' del grupo, 'Appear Trigger' del suelto) queda a 3.7 u de su origen.
 //    El mod (RegionPatches) hace que esos trackers ignoren a P2: los gusanos solo salían junto a P1.
-//  - Cuando un collider de héroe (capa 20, P1 o P2) toca el customDamageTrigger de un gusano fuera, el juego lanza el
-//    evento global de EventRegister (CENTIPEDE DAMAGE). Lo recibe UNA sola FSM por escena: 'Sand Centipede Hero
-//    Damager' / 'Control', estados Init -> Idle -(CENTIPEDE DAMAGE)-> Hit -(MULTIHIT END)-> Hazard Hit -(FINISHED)-> Idle.
-//    Hit actúa sobre "el héroe": TakeQuickDamage, WOUND START a su FSM de herida, SetIsKinematic2d, SetVelocity2d y un
-//    Translate CADA FRAME hacia el sinkTarget (lo arrastra bajo la arena, atravesando el suelo). Hazard Hit hace
-//    DamageHeroDirectly (SINK) -> muerte por peligro y reaparición. La FSM no lee "In Sand" ni sabe quién tocó.
+//  - Cuando un collider de héroe (capa 20, P1 o P2) entra en el customDamageTrigger de un gusano fuera, el juego lanza
+//    el evento global de EventRegister 'CENTIPEDE DAMAGE'. Lo recibe el objeto 'Sand Centipede Hero Damager' (uno o dos
+//    por escena, bajo 'Group'): un EventRegister que reenvía el evento a su PlayMakerFSM 'Control', estados
+//    Init -> Idle -(CENTIPEDE DAMAGE)-> Hit -(MULTIHIT END)-> Hazard Hit -(FINISHED)-> Idle. Sus acciones usan la
+//    variable GLOBAL 'Hero' (el mod la apunta a P2 en contexto P2) y la local 'Damage Effects' (su hijo con las
+//    partículas). Hit: TakeQuickDamage, CameraController.FreezeInPlace, WOUND START a la FSM de herida del héroe,
+//    SetIsKinematic2d, SetVelocity2d y un Translate CADA FRAME en la dirección del hundimiento. Hazard Hit:
+//    DamageHeroDirectly (SINK) -> muerte por peligro y reaparición. La FSM no sabe quién tocó.
 //  - "In Sand" lo pone SandRegion en la primera PlayMakerFSM del collider que entra (por héroe), y lo quita al salir de
 //    CUALQUIER región (con regiones solapadas queda falso aunque siga en arena).
 //
-// Lo que fallaba (antes del 2026-12-19): se decidía P1/P2 por "en la arena" o "más cerca del gusano", pero el "gusano" es
-// ese único 'Hero Damager' de la escena (a 120-140 u de las dos): el golpe que tocaba P1 se lo llevaba P2 y viceversa;
-// y la decisión se repetía cada frame tras 2 s, así que en medio de Hit el Translate pasaba a la otra heroína (la
-// arrastraba a través del suelo) y la primera quedaba kinematic, sin gravedad, bajo la arena (Coral_11 / Coral_02).
+// Lo que fallaba: una sola FSM por escena atendía a las dos. Primero se decidía P1/P2 por "en la arena" o "más cerca"
+// (el golpe de una se lo llevaba la otra, y el arrastre cambiaba de heroína a mitad: Coral_11 / Coral_02); después, por
+// turnos (la que tocó, fija hasta Idle, más un "toque pendiente" relanzado al acabar): con las dos en la arena solo
+// una podía ser agarrada cada vez (Coral_27, 2026-12-20).
 //
-// Ahora (con Combat.WoundGoesToToucher):
-//  - Al empezar una secuencia (la FSM sale de Init/Idle) el objetivo es quien tocó el gusano (el disparo del evento);
-//    sin toque visto, la única en la arena; si no, se queda el objetivo de antes. Nunca se cambia a mitad de secuencia.
-//  - Si el objetivo P2 desaparece o queda aparcada a mitad de secuencia, o la secuencia dura más de 10 s, la FSM vuelve
-//    a Idle limpia (y en el segundo caso a la atrapada se le devuelven cuerpo, gravedad y control).
+// Ahora (Combat.WoundGoesToToucher + Combat.WormDamagerForP2), como la copia de los toboganes para P2 (SlideFix):
+//  - Cada 'Hero Damager' tiene una copia "<nombre> (P2)" (mismo padre y posición, con su EventRegister y sus partículas:
+//    son las que se ven en el hundimiento de P2). El original corre SIEMPRE en contexto P1 y la copia SIEMPRE en
+//    contexto P2: las dos pueden ser agarradas a la vez, cada una por su FSM, como si jugara sola.
+//  - El evento llega a las dos FSM; se filtra en EventRegister.ReceiveEvent: toque de P1 (o sin tocadora conocida:
+//    vanilla) -> solo el original; toque de P2 -> solo la copia. Caída / aparcada / ausente: su FSM no arranca.
+//  - Sin copia (opción apagada o no se pudo hacer): el original atiende por turnos a quien toque estando libre.
+//  - La copia se crea cuando hay P2 (desde Plugin.Update) y se destruye si P2 desaparece o se apaga la opción; con la
+//    escena se va sola. Ninguna caché guarda objetos de una escena descargada.
+//  - Si la heroína de una FSM desaparece o queda aparcada a mitad de secuencia, o la secuencia dura más de 10 s, esa FSM
+//    vuelve a Idle limpia (y en el segundo caso a la atrapada se le devuelven cuerpo, gravedad y control).
 //  - Los trackers de los gusanos cuentan también a P2: salen junto a la que esté en la arena.
-//  - HitFix no redirige el SINK del gusano: va a la que agarró (ver WormContextPatch.SinkTarget).
-//  - Toque retenido (2026-12-20): el toque es un evento de ENTRADA al customDamageTrigger. Si una entra mientras la FSM
-//    está ocupada con la otra, se guarda un pendiente; al volver la FSM a reposo (+0,3 s), si sigue dentro del trigger
-//    (y viva, en pie, < 8 s), se vuelve a llamar al OnCustomDamageTriggerEntered del juego: la agarra a ella.
+//  - HitFix no redirige el SINK del gusano: el del original va a P1 y el de la copia a P2 (WormContextPatch.SinkTarget).
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using BepInEx.Configuration;
 using HarmonyLib;
 using HutongGames.PlayMaker;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace SilksongCoopCamera;
 
@@ -42,42 +49,68 @@ internal static class WormContextPatch
 {
 	internal static bool On => WoundStartFix.Enabled == null || WoundStartFix.Enabled.Value;
 
-	private const float TouchWindow = 0.5f, MaxSequence = 10f;
+	internal static ConfigEntry<bool> CopyEnabled;
 
-	private static Action enterP2, exitP2;
-	private static Func<bool> p2Exists, p1Down, p2Parked, p2Down;
+	private static bool CopyOn => On && (CopyEnabled == null || CopyEnabled.Value);
+
+	private const float MaxSequence = 10f, IgnoredLogEvery = 3f;
+
+	private static Action enterP2, exitP2, suspendP2, resumeP2;
+	private static Func<bool> p2Exists, p1Down, p2Parked, p2Down, inP2;
 	private static Func<HeroController> p2Hero, p1Of;
 
 	private sealed class Worm
 	{
 		public Fsm Fsm;
 		public Transform Root;
+		public string Name;
+		// The copy: always P2. The original: P1, or (without a copy) whoever touched it while it was free.
+		public bool IsCopy;
 		public bool OnP2;
 		public bool Busy;
 		public string State = "";
 		public float BusySince;
-		public bool HeldLogged;
 		public bool Reset;
 		public string ResetWhy;
+		public float NextIgnoredLog;
+		// Original only: its copy (null: none yet), and whether making it failed in this scene.
+		public GameObject Copy;
+		public Worm CopyWorm;
+		public bool CopyFailed;
 	}
 
+	// Every worm FSM seen (originals and copies), the originals in a list for the per-frame check, their EventRegisters
+	// by instance id, and copies being made (game object id -> original) until their FSM is seen.
 	private static readonly Dictionary<Fsm, Worm> worms = new Dictionary<Fsm, Worm>();
 	private static readonly HashSet<Fsm> notWorms = new HashSet<Fsm>();
+	private static readonly List<Worm> originals = new List<Worm>();
+	private static readonly Dictionary<int, Worm> registers = new Dictionary<int, Worm>();
+	private static readonly Dictionary<int, Worm> copyOwner = new Dictionary<int, Worm>();
+	private static readonly List<Fsm> deadFsms = new List<Fsm>();
+	private static readonly List<int> deadIds = new List<int>();
+	private static GameObject holder;
 	private static bool statesLogged;
-	private static string scene;
+	// Copies alive (their FSMs must be looked at even without P2, to block them), and the patched methods.
+	private static int liveCopies;
+	private static RuntimeMethodHandle mOnEnter, mOnUpdate;
+	private const string CentipedeEvent = "CENTIPEDE DAMAGE";
+
+	private static readonly AccessTools.FieldRef<EventRegister, PlayMakerFSM> registerTarget = AccessTools.FieldRefAccess<EventRegister, PlayMakerFSM>("targetFsm");
 
 	// The hero whose collider is touching a worm's damage trigger right now (set around the game's handler, which fires
-	// the event synchronously), and the last one seen (in case the FSM switches state a frame later).
-	private static HeroController touching, lastToucher;
-	private static float touchedAt = -100f;
+	// the event synchronously, so the EventRegisters receive it while this is set).
+	private static HeroController touching;
 
-	internal static string DiagCounts() => $"worms {worms.Count}, notWorms {notWorms.Count}";
+	internal static string DiagCounts() => $"worms {worms.Count} ({originals.Count} originals), notWorms {notWorms.Count}, registers {registers.Count}";
 
 	private static IEnumerable<MethodBase> TargetMethods()
 	{
 		Type ctx = AccessTools.TypeByName("SilksongCoop.PlayerContext");
 		enterP2 = AccessTools.MethodDelegate<Action>(AccessTools.Method(ctx, "EnterP2"));
 		exitP2 = AccessTools.MethodDelegate<Action>(AccessTools.Method(ctx, "Exit"));
+		suspendP2 = AccessTools.MethodDelegate<Action>(AccessTools.Method(ctx, "SuspendP2"));
+		resumeP2 = AccessTools.MethodDelegate<Action>(AccessTools.Method(ctx, "ResumeP2"));
+		inP2 = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(ctx, "InP2"));
 		p1Of = AccessTools.MethodDelegate<Func<HeroController>>(AccessTools.PropertyGetter(ctx, "P1"));
 		Type pt = AccessTools.TypeByName("SilksongCoop.PlayerTwo");
 		p2Exists = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(pt, "Exists"));
@@ -86,24 +119,68 @@ internal static class WormContextPatch
 		p1Down = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(AccessTools.TypeByName("SilksongCoop.CoopP1Down"), "Down"));
 		p2Down = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(AccessTools.TypeByName("SilksongCoop.CoopHealth"), "P2Down"));
 		// The caches hold every FSM seen; empty them whenever a scene goes away (or they keep every room alive).
-		BindPending();
-		UnityEngine.SceneManagement.SceneManager.sceneUnloaded -= ClearCaches;
-		UnityEngine.SceneManagement.SceneManager.sceneUnloaded += ClearCaches;
+		SceneManager.sceneUnloaded -= ClearCaches;
+		SceneManager.sceneUnloaded += ClearCaches;
+		mOnEnter = AccessTools.Method(typeof(FsmState), "OnEnter").MethodHandle;
+		mOnUpdate = AccessTools.Method(typeof(FsmState), "OnUpdate").MethodHandle;
 		foreach (string m in new[] { "OnEnter", "OnUpdate", "OnFixedUpdate", "OnLateUpdate", "OnExit" })
 		{
 			yield return AccessTools.Method(typeof(FsmState), m);
 		}
 	}
 
-	private static void ClearCaches(UnityEngine.SceneManagement.Scene _)
+	private static void ClearCaches(Scene _)
 	{
-		foreach (Fsm f in new List<Fsm>(worms.Keys))
+		deadFsms.Clear();
+		foreach (KeyValuePair<Fsm, Worm> kv in worms)
 		{
-			if (f == null || f.Owner == null) worms.Remove(f);
+			if (kv.Key == null || kv.Key.Owner == null)
+			{
+				deadFsms.Add(kv.Key);
+			}
 		}
+		foreach (Fsm f in deadFsms)
+		{
+			Worm w = worms[f];
+			worms.Remove(f);
+			if (w.IsCopy)
+			{
+				liveCopies = Math.Max(0, liveCopies - 1);
+				Plugin.Log.LogInfo($"[Worm] copy '{w.Name}' gone with its scene");
+			}
+		}
+		deadFsms.Clear();
+		originals.RemoveAll(w => w.Fsm == null || w.Fsm.Owner == null);
+		foreach (Worm w in originals)
+		{
+			if (w.CopyWorm != null && (w.CopyWorm.Fsm == null || w.CopyWorm.Fsm.Owner == null))
+			{
+				w.Copy = null;
+				w.CopyWorm = null;
+			}
+		}
+		Prune(registers);
+		Prune(copyOwner);
 		notWorms.Clear();
-		pendP1.Clear();
-		pendP2.Clear();
+	}
+
+	// Drops the entries whose worm FSM is gone (and copies still being made whose original is gone).
+	private static void Prune(Dictionary<int, Worm> d)
+	{
+		deadIds.Clear();
+		foreach (KeyValuePair<int, Worm> kv in d)
+		{
+			Worm w = kv.Value;
+			if (w == null || w.Fsm == null || w.Fsm.Owner == null)
+			{
+				deadIds.Add(kv.Key);
+			}
+		}
+		foreach (int id in deadIds)
+		{
+			d.Remove(id);
+		}
+		deadIds.Clear();
 	}
 
 	private static bool IsIdle(string state) => state == "Init" || state == "Idle";
@@ -119,6 +196,23 @@ internal static class WormContextPatch
 			return w;
 		}
 		GameObject go = fsm.GameObject;
+		if (go != null && copyOwner.TryGetValue(go.GetInstanceID(), out Worm orig))
+		{
+			// A copy's FSM (it may start while it is being made).
+			copyOwner.Remove(go.GetInstanceID());
+			w = new Worm { Fsm = fsm, Root = go.transform, Name = go.name, IsCopy = true, OnP2 = true };
+			worms[fsm] = w;
+			liveCopies++;
+			orig.CopyWorm = w;
+			AddRegisters(go, fsm, w);
+			return w;
+		}
+		if (go != null && go.name.EndsWith(" (P2)", StringComparison.Ordinal))
+		{
+			// A copy already let go of (being destroyed): never taken for an original.
+			notWorms.Add(fsm);
+			return null;
+		}
 		Transform root = null;
 		for (Transform x = go != null ? go.transform : null; x != null; x = x.parent)
 		{
@@ -132,9 +226,11 @@ internal static class WormContextPatch
 			notWorms.Add(fsm);
 			return null;
 		}
-		w = new Worm { Fsm = fsm, Root = root };
+		w = new Worm { Fsm = fsm, Root = root, Name = root.name };
 		worms[fsm] = w;
-		Plugin.Log.LogInfo($"[Worm] FSM '{go.name}/{fsm.Name}' belongs to worm '{root.name}'; its grab goes to the player who touched a worm");
+		originals.Add(w);
+		int n = AddRegisters(go, fsm, w);
+		Plugin.Log.LogInfo($"[Worm] FSM '{go.name}/{fsm.Name}' belongs to worm '{root.name}' ({n} event register(s)); it grabs P1, its copy (P2) grabs P2");
 		if (!statesLogged)
 		{
 			statesLogged = true;
@@ -143,9 +239,25 @@ internal static class WormContextPatch
 			{
 				names.Add(s.Name);
 			}
-			Plugin.Log.LogInfo($"[Worm] FSM states: {string.Join(", ", names)} (idle: Init, Idle; the target only changes there)");
+			Plugin.Log.LogInfo($"[Worm] FSM states: {string.Join(", ", names)} (idle: Init, Idle)");
 		}
 		return w;
+	}
+
+	// The EventRegisters that feed this FSM (the CENTIPEDE DAMAGE one), for the touch filter.
+	private static int AddRegisters(GameObject go, Fsm fsm, Worm w)
+	{
+		int n = 0;
+		foreach (EventRegister r in go.GetComponents<EventRegister>())
+		{
+			PlayMakerFSM t = registerTarget(r);
+			if (r.SubscribedEvent == CentipedeEvent && (t == null || t.Fsm == fsm))
+			{
+				registers[r.GetInstanceID()] = w;
+				n++;
+			}
+		}
+		return n;
 	}
 
 	private static string Who(bool onP2) => onP2 ? "P2" : "P1";
@@ -156,274 +268,295 @@ internal static class WormContextPatch
 		return p2 != null && p2.gameObject.activeInHierarchy && !p2Parked();
 	}
 
-	private static HeroController RecentToucher()
-	{
-		if (touching != null)
-		{
-			return touching;
-		}
-		return lastToucher != null && Time.unscaledTime - touchedAt <= TouchWindow ? lastToucher : null;
-	}
+	private static bool HasCopy(Worm w) => w.CopyWorm != null && w.Copy != null;
 
-	// A new grab sequence: choose its target once.
-	private static void StartSequence(Worm w, string state)
-	{
-		HeroController p1 = p1Of();
-		HeroController p2 = p2Hero();
-		HeroController t = RecentToucher();
-		bool want;
-		string why;
-		if (t != null && (t == p1 || t == p2))
-		{
-			want = t == p2;
-			why = Who(want) + " touched the worm";
-		}
-		else if (p1 == null || p1Down())
-		{
-			want = true;
-			why = "P1 down";
-		}
-		else
-		{
-			bool s1 = HitFixPatch.InSand(p1), s2 = p2 != null && HitFixPatch.InSand(p2);
-			if (s1 != s2)
-			{
-				want = s2;
-				why = $"no toucher seen, only {Who(s2)} in the sand";
-			}
-			else
-			{
-				want = w.OnP2;
-				why = "no toucher seen";
-			}
-		}
-		if (want && !P2Usable())
-		{
-			want = false;
-			why = "P2 absent or parked";
-		}
-		if (want != w.OnP2)
-		{
-			Plugin.Log.LogInfo($"[Worm] '{w.Root.name}' now acts on {Who(want)} ({why})");
-		}
-		w.OnP2 = want;
-		w.Busy = true;
-		w.BusySince = Time.unscaledTime;
-		w.HeldLogged = false;
-		w.Reset = false;
-	}
+	// ---- The copy ----
 
-	// Called by the game's worm damage-trigger handlers (patches below).
-	internal static void Touched(HeroController h, Collider2D col, MonoBehaviour inst)
+	// Per frame (Plugin.Update): a copy for each original while P2 is out, none otherwise. No allocations unless it acts.
+	internal static void Tick()
 	{
-		if (h == null)
+		if (originals.Count == 0)
 		{
 			return;
 		}
-		lastToucher = h;
-		touchedAt = Time.unscaledTime;
-		if (worms.Count == 0 || !p2Exists())
+		bool want = CopyOn && p2Exists() && p2Hero() != null;
+		for (int i = 0; i < originals.Count; i++)
 		{
-			return;
-		}
-		bool isP2 = h == p2Hero();
-		bool held = false;
-		foreach (Worm w in worms.Values)
-		{
-			if (w.Busy && w.OnP2 != isP2)
+			Worm w = originals[i];
+			if (w.Fsm == null || w.Fsm.Owner == null)
 			{
-				held = true;
-				if (!w.HeldLogged)
+				continue; // its scene is going away (ClearCaches drops it)
+			}
+			if (w.CopyWorm != null && w.Copy == null)
+			{
+				// Destroyed by something else.
+				Forget(w, "destroyed");
+			}
+			if (want && w.Copy == null && !w.CopyFailed && !w.Busy)
+			{
+				if (!HasCentipedeRegister(w))
 				{
-					w.HeldLogged = true;
-					Plugin.Log.LogInfo($"[Worm] target switch held: FSM in '{w.State}' ({Who(isP2)} touched a worm while '{w.Root.name}' holds {Who(w.OnP2)}; she gets it when it is free if she is still touching)");
+					w.CopyFailed = true;
+					Plugin.Log.LogInfo($"[Worm] '{w.Name}': no '{CentipedeEvent}' event register on its FSM's object; no P2 copy (the original takes turns)");
+					continue;
 				}
+				MakeCopy(w);
+			}
+			else if (!want && w.Copy != null)
+			{
+				DestroyCopy(w, !CopyOn ? "option off" : "P2 gone");
 			}
 		}
-		if (held && col != null && inst != null && !relaunching && attackerEntered != null && groupEntered != null)
-		{
-			Pending p = isP2 ? pendP2 : pendP1;
-			p.On = true;
-			p.Hero = h;
-			p.Col = col;
-			p.Inst = inst;
-			p.Trigger = DamageTriggerOf(inst);
-			p.At = Time.unscaledTime;
-		}
 	}
 
-	// ---- Touches held while the FSM was busy with the other player ----
-
-	private sealed class Pending
+	private static bool HasCentipedeRegister(Worm w)
 	{
-		public bool On;
-		public HeroController Hero;
-		public Collider2D Col, Trigger;
-		public MonoBehaviour Inst;
-		public float At;
-
-		public void Clear()
+		foreach (Worm r in registers.Values)
 		{
-			On = false;
-			Hero = null;
-			Col = Trigger = null;
-			Inst = null;
+			if (r == w) return true;
 		}
+		return false;
 	}
 
-	private const float PendingLife = 8f, RelaunchDelay = 0.3f;
-	private static readonly Pending pendP1 = new Pending(), pendP2 = new Pending();
-	private static float restAt = -100f;
-	private static bool relaunching;
-
-	// Bound in TargetMethods (BindPending); null if the game changed: held touches are then not kept (as before).
-	private static AccessTools.FieldRef<RangeAttacker, TriggerEnterEvent> attackerDamageTrigger;
-	private static AccessTools.FieldRef<RangeAttackGroup, TriggerEnterEvent> groupDamageTrigger;
-	private static AccessTools.FieldRef<RangeAttackGroup, bool> groupAnyActive;
-	private static Action<RangeAttacker, Collider2D, GameObject> attackerEntered;
-	private static Action<RangeAttackGroup, Collider2D, GameObject> groupEntered;
-
-	private static void BindPending()
+	private static void MakeCopy(Worm w)
 	{
+		GameObject src = w.Fsm.GameObject;
+		if (src == null)
+		{
+			return;
+		}
+		GameObject go = null;
 		try
 		{
-			attackerDamageTrigger = AccessTools.FieldRefAccess<RangeAttacker, TriggerEnterEvent>("customDamageTrigger");
-			groupDamageTrigger = AccessTools.FieldRefAccess<RangeAttackGroup, TriggerEnterEvent>("customDamageTrigger");
-			groupAnyActive = AccessTools.FieldRefAccess<RangeAttackGroup, bool>("anyAttackerActive");
-			attackerEntered = AccessTools.MethodDelegate<Action<RangeAttacker, Collider2D, GameObject>>(AccessTools.Method(typeof(RangeAttacker), "OnCustomDamageTriggerEntered"));
-			groupEntered = AccessTools.MethodDelegate<Action<RangeAttackGroup, Collider2D, GameObject>>(AccessTools.Method(typeof(RangeAttackGroup), "OnCustomDamageTriggerEntered"));
+			if (holder == null)
+			{
+				holder = new GameObject("WormContext copy holder");
+				holder.SetActive(false);
+				UnityEngine.Object.DontDestroyOnLoad(holder);
+			}
+			// Cloned under an inactive parent: nothing runs before it is named, registered and put in place.
+			go = UnityEngine.Object.Instantiate(src, holder.transform, false);
+			go.name = src.name + " (P2)";
+			copyOwner[go.GetInstanceID()] = w;
+			w.Copy = go;
+			Transform tr = go.transform, st = src.transform;
+			tr.SetParent(st.parent, false);
+			if (st.parent == null)
+			{
+				SceneManager.MoveGameObjectToScene(go, src.scene);
+			}
+			tr.localPosition = st.localPosition;
+			tr.localRotation = st.localRotation;
+			tr.localScale = st.localScale;
+			tr.SetSiblingIndex(st.GetSiblingIndex() + 1);
+			// Active now: Awake ran (the EventRegister subscribed to CENTIPEDE DAMAGE, the FSM initialised).
+			PlayMakerFSM fsm = null;
+			foreach (PlayMakerFSM f in go.GetComponents<PlayMakerFSM>())
+			{
+				if (f != null && f.FsmName == w.Fsm.Name)
+				{
+					fsm = f;
+				}
+			}
+			if (fsm == null || fsm.Fsm == null)
+			{
+				throw new InvalidOperationException($"no FSM '{w.Fsm.Name}' on the copy");
+			}
+			// Unity remaps references inside the cloned hierarchy; check it did for the register and the FSM's variables.
+			int fixedRefs = 0;
+			foreach (EventRegister r in go.GetComponents<EventRegister>())
+			{
+				PlayMakerFSM t = registerTarget(r);
+				if (t != null && t != fsm && t.Fsm == w.Fsm)
+				{
+					registerTarget(r) = fsm;
+					fixedRefs++;
+				}
+			}
+			foreach (FsmGameObject v in fsm.FsmVariables.GameObjectVariables)
+			{
+				GameObject val = v != null ? v.Value : null;
+				if (val != null && val.transform.IsChildOf(st))
+				{
+					Transform mine = val.transform == st ? tr : tr.Find(RelativePath(val.transform, st));
+					if (mine != null)
+					{
+						v.Value = mine.gameObject;
+						fixedRefs++;
+					}
+				}
+			}
+			Worm cw = WormOf(fsm.Fsm); // registers the copy (if its FSM didn't start already)
+			if (cw == null || !cw.IsCopy)
+			{
+				throw new InvalidOperationException("the copy's FSM was not taken as the copy");
+			}
+			AddRegisters(go, fsm.Fsm, cw);
+			int regs = 0;
+			foreach (Worm r in registers.Values)
+			{
+				if (r == cw) regs++;
+			}
+			if (regs == 0)
+			{
+				throw new InvalidOperationException("no event register on the copy");
+			}
+			Plugin.Log.LogInfo($"[Worm] copy '{go.name}' made in '{src.scene.name}' for P2 (own FSM '{fsm.FsmName}' in P2 context, {regs} event register(s), state '{fsm.ActiveStateName}'"
+				+ (fixedRefs > 0 ? $", {fixedRefs} reference(s) to the original moved to the copy" : "") + ")");
 		}
 		catch (Exception e)
 		{
-			attackerEntered = null;
-			groupEntered = null;
-			Plugin.Log.LogWarning("[Worm] held touches won't be replayed (game internals not found): " + e.Message);
-		}
-	}
-
-	// The worm's own damage trigger collider (its customDamageTrigger, a TriggerEnterEvent): read once per held touch.
-	private static Collider2D DamageTriggerOf(MonoBehaviour inst)
-	{
-		TriggerEnterEvent t = inst is RangeAttacker a ? attackerDamageTrigger(a) : inst is RangeAttackGroup g ? groupDamageTrigger(g) : null;
-		return t != null ? t.GetComponent<Collider2D>() : null;
-	}
-
-	private static void MarkRest() => restAt = Time.unscaledTime;
-
-	internal static void TickPending()
-	{
-		if (!pendP1.On && !pendP2.On)
-		{
-			return;
-		}
-		if (!On || !p2Exists())
-		{
-			if (pendP1.On) Drop(pendP1, false, "co-op or the fix off");
-			if (pendP2.On) Drop(pendP2, true, "co-op or the fix off");
-			return;
-		}
-		TryRelaunch(pendP1, false);
-		TryRelaunch(pendP2, true);
-	}
-
-	private static void Drop(Pending p, bool isP2, string why)
-	{
-		p.Clear();
-		Plugin.Log.LogInfo($"[Worm] {Who(isP2)} pending touch dropped ({why})");
-	}
-
-	private static void TryRelaunch(Pending p, bool isP2)
-	{
-		if (!p.On)
-		{
-			return;
-		}
-		float now = Time.unscaledTime;
-		if (now - p.At > PendingLife)
-		{
-			Drop(p, isP2, $"older than {PendingLife:F0} s");
-			return;
-		}
-		foreach (Worm w in worms.Values)
-		{
-			if (w.Busy)
+			w.CopyFailed = true;
+			if (go != null)
 			{
-				if (w.OnP2 == isP2)
-				{
-					Drop(p, isP2, "she was grabbed meanwhile");
-				}
-				return; // still busy (or busy again): wait
+				copyOwner.Remove(go.GetInstanceID());
+				go.SetActive(false);
+				UnityEngine.Object.Destroy(go);
 			}
+			Forget(w, null);
+			Plugin.Log.LogWarning($"[Worm] '{src.name}': P2 copy could not be made, the original takes turns between the players: {e}");
 		}
-		if (now - restAt < RelaunchDelay)
+	}
+
+	private static string RelativePath(Transform t, Transform root)
+	{
+		string p = t.name;
+		for (Transform x = t.parent; x != null && x != root; x = x.parent)
 		{
-			return;
+			p = x.name + "/" + p;
 		}
-		HeroController h = p.Hero;
-		string why = null;
-		if (h == null || !h.gameObject.activeInHierarchy)
+		return p;
+	}
+
+	private static void DestroyCopy(Worm w, string why)
+	{
+		Worm cw = w.CopyWorm;
+		bool wasBusy = cw != null && cw.Busy;
+		string name = w.Copy != null ? w.Copy.name : w.Name + " (P2)";
+		if (w.Copy != null)
 		{
-			why = "player gone";
+			w.Copy.SetActive(false); // no more FSM updates this frame
+			UnityEngine.Object.Destroy(w.Copy);
 		}
-		else if (h.cState.dead || h.cState.hazardDeath || h.cState.hazardRespawning)
+		Forget(w, null);
+		if (wasBusy)
 		{
-			why = "dead or respawning";
+			Restore(p2Hero());
 		}
-		else if (isP2 ? (h != p2Hero() || p2Parked() || p2Down()) : (h != p1Of() || p1Down()))
+		Plugin.Log.LogInfo($"[Worm] copy '{name}' destroyed ({why})" + (wasBusy ? "; it was holding P2, who gets body, gravity and control back" : ""));
+	}
+
+	// Drops every reference to the original's copy.
+	private static void Forget(Worm w, string why)
+	{
+		Worm cw = w.CopyWorm;
+		if (cw != null)
 		{
-			why = "down or parked";
-		}
-		else if (p.Inst == null)
-		{
-			why = "worm gone";
-		}
-		else if (p.Inst is RangeAttackGroup g0 && !groupAnyActive(g0))
-		{
-			why = "the worms went back under the sand";
-		}
-		else if (p.Col == null || !p.Col.enabled || !p.Col.gameObject.activeInHierarchy)
-		{
-			why = "her collider is off";
-		}
-		else if (p.Trigger == null || !p.Trigger.enabled || !p.Trigger.gameObject.activeInHierarchy)
-		{
-			why = "the worm's damage trigger is off";
-		}
-		else if (!p.Col.IsTouching(p.Trigger) && !p.Col.Distance(p.Trigger).isOverlapped)
-		{
-			why = "no longer touching it";
+			if (cw.Fsm != null && worms.Remove(cw.Fsm))
+			{
+				liveCopies = Math.Max(0, liveCopies - 1);
+			}
+			deadIds.Clear();
+			foreach (KeyValuePair<int, Worm> kv in registers)
+			{
+				if (kv.Value == cw) deadIds.Add(kv.Key);
+			}
+			foreach (int id in deadIds)
+			{
+				registers.Remove(id);
+			}
+			deadIds.Clear();
 		}
 		if (why != null)
 		{
-			Drop(p, isP2, why);
-			return;
+			Plugin.Log.LogInfo($"[Worm] copy of '{w.Name}' {why}; P2 gets a new one");
 		}
-		if (!h.CanTakeDamageIgnoreInvul())
+		w.Copy = null;
+		w.CopyWorm = null;
+		if (w.OnP2 && !w.Busy)
 		{
-			return; // e.g. mid-transition: wait, it expires at PendingLife
+			w.OnP2 = false;
 		}
-		Collider2D col = p.Col;
-		MonoBehaviour inst = p.Inst;
-		GameObject sender = p.Trigger.gameObject;
-		p.Clear();
-		relaunching = true;
+	}
+
+	// ---- Who each FSM listens to ----
+
+	// EventRegister.ReceiveEvent: the CENTIPEDE DAMAGE of a touch goes only to the toucher's FSM.
+	internal static bool AllowReceive(EventRegister r)
+	{
+		if (registers.Count == 0 || !registers.TryGetValue(r.GetInstanceID(), out Worm w))
+		{
+			return true;
+		}
 		try
 		{
-			// The game's own handler, patched: WormTouchPatch marks her as the toucher, so StartSequence picks her.
-			if (inst is RangeAttackGroup g)
+			if (!On || !p2Exists())
 			{
-				groupEntered(g, col, sender);
+				return !w.IsCopy;
 			}
-			else
+			HeroController t = touching;
+			HeroController p2 = p2Hero();
+			bool byP2 = t != null && t == p2;
+			if (w.IsCopy)
 			{
-				attackerEntered((RangeAttacker)inst, col, sender);
+				if (!byP2)
+				{
+					return Ignored(w, t == null ? "no toucher seen: the original's (vanilla)" : "P1's touch");
+				}
+				if (!P2Usable() || p2Down())
+				{
+					return Ignored(w, "P2 down or parked");
+				}
+				return true;
 			}
+			if (byP2)
+			{
+				if (HasCopy(w))
+				{
+					return Ignored(w, "P2's touch: her copy takes it");
+				}
+				// No copy: one FSM for both, by turns.
+				if (w.Busy)
+				{
+					return Ignored(w, $"P2's touch while it holds {Who(w.OnP2)} (no copy)");
+				}
+				if (!P2Usable() || p2Down())
+				{
+					return Ignored(w, "P2 down or parked");
+				}
+				w.OnP2 = true;
+				return true;
+			}
+			if (p1Down())
+			{
+				return Ignored(w, "P1 down");
+			}
+			if (w.Busy && w.OnP2)
+			{
+				return Ignored(w, "P1's touch while it holds P2 (no copy)");
+			}
+			if (!w.Busy)
+			{
+				w.OnP2 = false;
+			}
+			return true;
 		}
-		finally
+		catch (Exception e)
 		{
-			relaunching = false;
+			Plugin.Log.LogWarning("[Worm] receive: " + e.Message);
+			return true;
 		}
-		Plugin.Log.LogInfo($"[Worm] {Who(isP2)} was touching a worm while it held the other; grabbed now");
+	}
+
+	private static bool Ignored(Worm w, string why)
+	{
+		float now = Time.unscaledTime;
+		if (now >= w.NextIgnoredLog)
+		{
+			w.NextIgnoredLog = now + IgnoredLogEvery;
+			Plugin.Log.LogInfo($"[Worm] '{w.Name}' ignores CENTIPEDE DAMAGE ({why})");
+		}
+		return false;
 	}
 
 	internal static void SetTouching(HeroController h) => touching = h;
@@ -492,8 +625,7 @@ internal static class WormContextPatch
 		string why = w.ResetWhy;
 		w.Busy = false;
 		w.Reset = false;
-		MarkRest();
-		if (wasP2 && !P2Usable())
+		if (wasP2 && !w.IsCopy && !P2Usable())
 		{
 			w.OnP2 = false;
 		}
@@ -504,15 +636,17 @@ internal static class WormContextPatch
 		{
 			Restore(victim);
 		}
-		Plugin.Log.LogInfo($"[Worm] '{w.Root.name}' sequence reset from '{from}' to idle ({why}){(restore ? $"; {Who(wasP2)} gets body, gravity and control back" : "")}");
+		Plugin.Log.LogInfo($"[Worm] '{w.Name}' sequence reset from '{from}' to idle ({why}){(restore ? $"; {Who(wasP2)} gets body, gravity and control back" : "")}");
 	}
 
-	private static bool Prefix(FsmState __instance, MethodBase __originalMethod, out bool __state)
+	// __state: 0 nothing, 1 entered P2's context, 2 suspended P2's context (the original's code in P1's).
+	private static bool Prefix(FsmState __instance, MethodBase __originalMethod, out int __state)
 	{
-		__state = false;
+		__state = 0;
 		try
 		{
-			if (!On || !p2Exists())
+			bool active = On && p2Exists();
+			if (!active && liveCopies == 0)
 			{
 				return true;
 			}
@@ -521,32 +655,34 @@ internal static class WormContextPatch
 			{
 				return true;
 			}
-			string now = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
-			if (now != scene)
-			{
-				scene = now;
-				w.Busy = false;
-				w.OnP2 = false;
-			}
-			string method = __originalMethod.Name;
 			bool idle = IsIdle(__instance.Name);
-			if (method == "OnEnter")
+			if (!active)
+			{
+				// A copy left behind until Tick destroys it: it must not act on P1. Init/Idle may run.
+				return !w.IsCopy || idle;
+			}
+			bool onEnter = __originalMethod.MethodHandle == mOnEnter;
+			if (onEnter)
 			{
 				if (idle)
 				{
-					if (w.Busy)
-					{
-						MarkRest();
-					}
 					w.Busy = false;
+					if (!w.IsCopy && w.OnP2 && HasCopy(w))
+					{
+						w.OnP2 = false; // a turn for P2 from before her copy existed is over
+					}
 				}
-				else if (!w.Busy)
+				else if (!w.Busy || (w.Fsm.PreviousActiveState != null && IsIdle(w.Fsm.PreviousActiveState.Name)))
 				{
-					StartSequence(w, __instance.Name);
+					// New sequence (also one coming from idle while Busy was left set by a pause of On/P2).
+					w.Busy = true;
+					w.BusySince = Time.unscaledTime;
+					w.Reset = false;
+					Plugin.Log.LogInfo($"[Worm] '{w.Name}' grabs {Who(w.OnP2)}");
 				}
 				w.State = __instance.Name;
 			}
-			if (w.Busy && !idle && (method == "OnEnter" || __instance == w.Fsm.ActiveState))
+			if (w.Busy && !idle && (onEnter || __instance == w.Fsm.ActiveState))
 			{
 				if (!w.Reset && w.OnP2 && !P2Usable())
 				{
@@ -562,17 +698,25 @@ internal static class WormContextPatch
 				{
 					// Never run the grab's actions on the wrong hero: skip them, and leave the state from an update
 					// call (not from inside a state switch).
-					if (method == "OnUpdate")
+					if (__originalMethod.MethodHandle == mOnUpdate)
 					{
 						DoReset(w);
 					}
 					return false;
 				}
 			}
-			if (w.OnP2 && P2Usable())
+			if (w.OnP2)
 			{
-				enterP2();
-				__state = true;
+				if (P2Usable())
+				{
+					enterP2();
+					__state = 1;
+				}
+			}
+			else if (inP2())
+			{
+				suspendP2();
+				__state = 2;
 			}
 		}
 		catch (Exception e)
@@ -582,17 +726,28 @@ internal static class WormContextPatch
 		return true;
 	}
 
-	private static Exception Finalizer(bool __state, Exception __exception)
+	private static Exception Finalizer(int __state, Exception __exception)
 	{
-		if (__state)
+		if (__state == 1)
 		{
 			exitP2();
+		}
+		else if (__state == 2)
+		{
+			resumeP2();
 		}
 		return __exception;
 	}
 }
 
-// Who touched a worm: the game's damage-trigger handlers fire the worm FSM's event from here.
+// The worm FSMs' EventRegisters: a touch's CENTIPEDE DAMAGE reaches only the toucher's FSM (WormContextPatch.AllowReceive).
+[HarmonyPatch(typeof(EventRegister), nameof(EventRegister.ReceiveEvent))]
+internal static class WormReceivePatch
+{
+	private static bool Prefix(EventRegister __instance) => WormContextPatch.AllowReceive(__instance);
+}
+
+// Who touched a worm: the game's damage-trigger handlers fire the worm FSMs' event from here.
 [HarmonyPatch]
 internal static class WormTouchPatch
 {
@@ -602,7 +757,7 @@ internal static class WormTouchPatch
 		yield return AccessTools.Method(typeof(RangeAttackGroup), "OnCustomDamageTriggerEntered");
 	}
 
-	private static void Prefix(MonoBehaviour __instance, Collider2D collision, out bool __state)
+	private static void Prefix(Collider2D collision, out bool __state)
 	{
 		__state = false;
 		try
@@ -618,7 +773,6 @@ internal static class WormTouchPatch
 			}
 			WormContextPatch.SetTouching(h);
 			__state = true;
-			WormContextPatch.Touched(h, collision, __instance);
 		}
 		catch (Exception e)
 		{

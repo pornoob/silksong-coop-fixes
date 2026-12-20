@@ -295,7 +295,7 @@ internal static class HitFixPatch
 				wormOther = WormGap(other, go, out nearOther);
 			}
 			// A worm grab in progress: the hit goes to the hero the worm grabbed (WormContext), never elsewhere.
-			// (Its "worm gap" is to the scene's single Hero Damager, 100+ units from both, and the grabbed hero is
+			// (Its "worm gap" is to the scene's Hero Damager or its P2 copy, 100+ units from both, and the grabbed hero is
 			// dragged below the sand trigger, so "in sand" reads false for her: both tests sent it to the wrong one.)
 			HeroController wormTarget = null;
 			bool wormKnown = hazardType == HazardType.SINK && WormContextPatch.SinkTarget(go, out wormTarget);

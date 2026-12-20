@@ -59,6 +59,7 @@ public class Plugin : BaseUnityPlugin
 		HudSpool.OrbFollowsP2 = Config.Bind("HUD", "BindOrbFollowsP2Silk", true, "P2's binding circle shows P2's silk (white when P2 can bind). Off: it copies P1's circle live, as before 0.2.0.");
 		HitFixPatch.Enabled = Config.Bind("Combat", "FixWrongPlayerHits", true, "An enemy hit that reaches a player who isn't touching the attack, while the other player is, goes to the other player.");
 		WoundStartFix.Enabled = Config.Bind("Combat", "WoundGoesToToucher", true, "A multi-hit wound or grab started by an enemy goes to the player who touches its hitbox, not to the enemy's current target.");
+		WormContextPatch.CopyEnabled = Config.Bind("Combat", "WormDamagerForP2", true, "Sand worms: P2 gets her own copy of the scene's worm grab (it runs in P2's context), so each player is grabbed by her own and both can be grabbed at once. Needs WoundGoesToToucher. Off: one grab for both players, by turns (whoever touches a worm while it is free).");
 		SilkToHitter.Enabled = Config.Bind("Combat", "SilkGoesToHitter", true, "Silk from a world object (thread spool, silkcatcher plant, breakable) goes to the player whose attack hit it, not always to P1.");
 		GlobFix.Enabled = Config.Bind("Combat", "TrapGoesToToucher", true, "A trapping glob (the slab flies' spit) traps only the player who touched it, where she is: P1 is not pulled to P2, and the other player keeps her control and is not moved.");
 		MemoryLog = Config.Bind("Debug", "MemoryLog", false, "Diagnosis: logs memory figures ([Mem]) every minute and after each room change, and managed allocations per plugin callback ([Alloc], [Alloc startup]), to hunt a leak. The object census after a room change can cause a short hitch. Off: nothing is patched or measured.");
@@ -210,7 +211,7 @@ public class Plugin : BaseUnityPlugin
 		Run("Hit", HitFixPatch.TickFree);
 		Run("Wound fix", WoundUnstick.Tick);
 		Run("Wound start fix", WoundStartFix.Tick);
-		Run("Worm pending", WormContextPatch.TickPending);
+		Run("Worm copies", WormContextPatch.Tick);
 		Run("Cog unfreeze", CogUnfreeze.Tick);
 		Run("Blackout", BlackoutFix.Tick);
 		Run("Vignette fix", VignetteFix.Tick);
