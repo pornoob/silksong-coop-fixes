@@ -233,7 +233,7 @@ internal static class WoundStartFix
 					}
 					HeroController owner = seq.Owner;
 					HeroController notOwner = seq.OwnerIsP1 ? p2Hero : p1Hero;
-					bool move = ownerFsm != null && Usable(owner) && !IsDown(seq.OwnerIsP1);
+					bool move = ownerFsm != null && Usable(owner) && !IsDown(seq.OwnerIsP1) && !MultiHitSequence.Shielded(owner);
 					MultiHitSequence.Suppressed(seq, move);
 					if (move)
 					{
@@ -465,12 +465,24 @@ internal static class WoundStartFix
 			}
 			}
 
+			// The other hero is in i-frames (just freed from the cocoon, just hit...): she takes nothing. Handing her the
+			// sequence anyway let its quick damage (which ignores i-frames) bring her to 0 health while the finishing hit
+			// (which respects them) was refused: alive with no masks.
+			bool shieldedDrop = false;
+			if (redirect && other != null && MultiHitSequence.Shielded(other))
+			{
+				redirect = false;
+				drop = true;
+				shieldedDrop = true; // the sequence is still hers: its follow-ups must not fall on the other hero
+				decision = "dropped: " + them + " touched it but is invulnerable (i-frames)";
+			}
+
 			Plugin.Log.LogInfo($"[Wound start] {me} got '{fsmEvent.Name}' -> '{dest}' from {senderDesc}; {used} collider(s) ({source}); named {named}; hostile {hostile}; trigger toucher {toucherDesc}; gap {me} {gapMe:F2}, {them} {gapThem:F2}; in P2 context {Coop.InP2()}; {decision}");
 
 			// The first event of a sequence fixes its owner: every follow-up from this sender goes to her only.
 			if (canRedirect && (named || hostile) && sender.GameObject != null)
 			{
-				HeroController owner = redirect || (drop && decision.Contains("already has it")) ? other : drop ? null : receiver;
+				HeroController owner = redirect || shieldedDrop || (drop && decision.Contains("already has it")) ? other : drop ? null : receiver;
 				if (owner != null)
 				{
 					bool ownerIsP1 = ReferenceEquals(owner, p1Hero);

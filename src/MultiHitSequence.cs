@@ -249,38 +249,71 @@ internal static class MultiHitSequence
 	[HarmonyPatch(typeof(HeroController), nameof(HeroController.TakeQuickDamage), new[] { typeof(int), typeof(bool), typeof(bool) })]
 	private static class QuickDamagePatch
 	{
+		private static float nextInvulnLog;
+
 		private static bool Prefix(HeroController __instance, int damageAmount, bool playEffects, bool allowFracturedMaskBreak)
 		{
-			if (quickInner || active.Count == 0 || WoundStartFix.Enabled == null || !WoundStartFix.Enabled.Value)
+			if (WoundStartFix.Enabled == null || !WoundStartFix.Enabled.Value)
 			{
 				return true;
+			}
+			if (!quickInner && active.Count > 0)
+			{
+				// A running sequence decides first whose tick this is; a tick moved to the owner comes back in here.
+				try
+				{
+					Verdict v = Decide(__instance, null, out HeroController owner);
+					if (v == Verdict.Move)
+					{
+						quickInner = true;
+						try
+						{
+							Coop.RunAs(owner, () => owner.TakeQuickDamage(damageAmount, playEffects, allowFracturedMaskBreak));
+						}
+						finally
+						{
+							quickInner = false;
+						}
+						return false;
+					}
+					if (v != Verdict.Allow)
+					{
+						return false;
+					}
+				}
+				catch (Exception e)
+				{
+					Plugin.Log.LogWarning("[Multi-hit] quick damage check failed, left as is: " + e.Message);
+					return true;
+				}
 			}
 			try
 			{
-				Verdict v = Decide(__instance, null, out HeroController owner);
-				if (v == Verdict.Allow)
+				// P2 shielded (i-frames, parry) takes no quick damage from her own multi-hit wound states: it cannot kill,
+				// so at her last mask it left her alive at 0 health when the finishing hit was refused for the same shield.
+				Fsm exec = FsmExecutionStack.ExecutingFsm;
+				if (__instance != null && exec != null && exec.Name == "Roar and Wound States" && Coop.Bind() && Coop.P2Exists()
+					&& ReferenceEquals(__instance, Coop.P2Hero()) && Shielded(__instance))
 				{
-					return true;
-				}
-				if (v == Verdict.Move)
-				{
-					quickInner = true;
-					try
+					if (Time.unscaledTime >= nextInvulnLog)
 					{
-						Coop.RunAs(owner, () => owner.TakeQuickDamage(damageAmount, playEffects, allowFracturedMaskBreak));
+						nextInvulnLog = Time.unscaledTime + 5f;
+						Plugin.Log.LogInfo("[Multi-hit] quick damage on P2 skipped: she is invulnerable (i-frames or parry)");
 					}
-					finally
-					{
-						quickInner = false;
-					}
+					return false;
 				}
-				return false;
 			}
 			catch (Exception e)
 			{
-				Plugin.Log.LogWarning("[Multi-hit] quick damage check failed, left as is: " + e.Message);
-				return true;
+				Plugin.Log.LogWarning("[Multi-hit] i-frames check failed, left as is: " + e.Message);
 			}
+			return true;
 		}
+	}
+
+	// What makes the game refuse an enemy hit on this hero: quick damage ignores all of it.
+	internal static bool Shielded(HeroController h)
+	{
+		return h != null && (h.cState.Invulnerable || h.cState.invulnerable || h.parryInvulnTimer > 0f);
 	}
 }
