@@ -22,7 +22,6 @@ internal static class PadClaimPatch
 	internal static ConfigEntry<bool> Enabled;
 	internal static ConfigEntry<float> IdleSeconds;
 	internal static ConfigEntry<bool> LockP1Pad;
-	internal static ConfigEntry<float> P1TakeoverIdleSeconds;
 
 	// Not confirmed for P1: a P2 pad silent this long is taken as a Steam Input ghost.
 	private const float GhostSeconds = 60f;
@@ -381,12 +380,11 @@ internal static class PadClaimPatch
 		}
 	}
 
-	// The pad each player had before the last hand-over: a button on it takes that player straight back
+	// The pad P2 had before the last hand-over: a button on it takes P2 straight back
 	// (undoes a hand-over caused by a bumped button on a spare pad).
-	private static InputDevice p1Old, p2Old;
+	private static InputDevice p2Old;
 	// True once P2's current pad has produced input itself (lastP2Input is also reset when the pad merely changes).
 	private static bool p2RealInput;
-	private static float nextBothSilentLog;
 	private static Func<InputDevice> p2DeviceGet;
 	private const string BotPadName = "CoopFixesTestBot";
 
@@ -410,7 +408,6 @@ internal static class PadClaimPatch
 			ReleaseLock("P2 is gone");
 			p1Confirmed = false;
 			p1Home = null;
-			p1Old = null;
 			p2Old = null;
 			return;
 		}
@@ -453,8 +450,7 @@ internal static class PadClaimPatch
 			if (bothPlaying && p2RealInput && !p1Confirmed && p1Now != null && p1Now != InputDevice.Null && p1Now.IsAttached && p1Now != p2
 				&& p1Now == p1Prev && p1NowType == BindingSourceType.DeviceBindingSource)
 			{
-				// Both play on their own pads: the pad P1 is using is P1's. Once confirmed it stays until it goes away
-				// (or P1 takes over a free pad after a long silence, below).
+				// Both play on their own pads: the pad P1 is using is P1's. Once confirmed it stays until it goes away.
 				SetP1Home(p1Now, now);
 				p1Confirmed = true;
 				Plugin.Log.LogInfo($"[Pad claim] P1's pad confirmed: pad[{PadIndex(p1Now)}] '{p1Now.Name}'");
@@ -497,53 +493,12 @@ internal static class PadClaimPatch
 				}
 				if (p1Confirmed)
 				{
-					// A free pad woke up. P1 "never disconnects": it is P2's unless P2 is clearly alive on its own pad
-					// (input within the last minute) while P1's pad has been silent for long. A player's previous
-					// pad always takes that player back.
-					bool toP1;
-					if (d == p1Old)
-					{
-						toP1 = true;
-					}
-					else if (d == p2Old)
-					{
-						toP1 = false;
-					}
-					else if (p1Idle >= GhostSeconds && p2Idle >= GhostSeconds)
-					{
-						// Both pads silent for over a minute: silence can't tell whose pad woke up. Wait until one
-						// player touches their own pad; then the other pad goes to the other player.
-						if (now >= nextBothSilentLog)
-						{
-							nextBothSilentLog = now + 10f;
-							Plugin.Log.LogInfo($"[Pad claim] a button on pad[{PadIndex(d)}] '{d.Name}' ignored: both players' pads silent for over a minute (P1 {Secs(p1Idle)}, P2 {Secs(p2Idle)}); waiting for a button on P1's or P2's own pad");
-						}
-						continue;
-					}
-					else if (p1Idle >= Mathf.Max(IdleSeconds.Value, P1TakeoverIdleSeconds.Value) && p2Idle < p1Idle && p2Idle < GhostSeconds)
-					{
-						toP1 = true;
-					}
-					else if (p2Idle >= IdleSeconds.Value)
-					{
-						toP1 = false;
-					}
-					else
+					// A free pad woke up. P1's pad never changes here (the player reorders pads in Steam Input if
+					// needed): the pad is P2's once P2's own has been silent for a moment, or at once if it is the
+					// pad P2 had before.
+					if (d != p2Old && p2Idle < IdleSeconds.Value)
 					{
 						continue;
-					}
-					if (toP1)
-					{
-						InputDevice was = p1Home;
-						bool back = d == p1Old;
-						SetP1Home(d, now);
-						p1Old = back ? null : was;
-						if (d == p2Old)
-						{
-							p2Old = null;
-						}
-						Plugin.Log.LogInfo($"[Pad claim] a button on pad[{PadIndex(d)}] '{d.Name}' gave it to P1 ({(back ? "P1's previous pad" : "P1's pad was silent")}; P1's pad silent for {Secs(p1Idle)}, P2's for {Secs(p2Idle)})");
-						return;
 					}
 				}
 				else if (known == null)
@@ -565,10 +520,6 @@ internal static class PadClaimPatch
 				}
 				bool p2Back = d == p2Old;
 				p2Old = p2Back ? null : (p2HasPad ? p2 : null);
-				if (d == p1Old)
-				{
-					p1Old = null;
-				}
 				p2DeviceProp.SetValue(null, d);
 				actions.Device = d;
 				actions.ClearInputState();
