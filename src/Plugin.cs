@@ -51,6 +51,7 @@ public class Plugin : BaseUnityPlugin
 		Rescue.Enabled = Config.Bind("Camera", "OffscreenRescue", true, "If P2 stays off-screen for a few seconds, for any reason, bring P2 next to P1.");
 		Rescue.Seconds = Config.Bind("Camera", "OffscreenRescueSeconds", 4f, new ConfigDescription("Seconds P2 may stay off-screen before being brought to P1.", new AcceptableValueRange<float>(1f, 30f)));
 		Rescue.Init();
+		P2FreezeFix.Enabled = Config.Bind("Camera", "NoFreezeForP2", true, "Something that happens to P2 (a sand worm grabbing her, a hazard) can't freeze the camera while P1 is up: the camera keeps following P1 (and the shared view, lock zones included). Off: the game freezes it as for P1, until the rescue unfreezes it.");
 		OutOfRoom.Enabled = Config.Bind("Fixes", "OutOfRoomRescue", true, "A player who stays outside the room's bounds for 1.5 s (fell under the floor) or 3 s buried under quicksand (below the sand, where the game no longer counts her as in it) goes back to the last safe footing in the room (or next to the other player on firm ground, or the room's hazard respawn), with control and gravity back; never during a transition, cutscene, death, respawn, while down or parked. While P1 is outside the room P2 is not teleported to her (no teleport loop), and a remembered safe footing is never outside the room or under sand.");
 		CameraFocusButton = Config.Bind("Camera", "FocusButton", true, "A player clicks both sticks together (L3+R3) and the camera follows only her (normal zoom, no leash); click again, or the other player clicks hers, to change it.");
 		TowerZoom.Enabled = Config.Bind("Camera", "TowerZoom", true, "In a narrow tall room (a tower about one screen wide) the shared camera may zoom out by the room's height, kept centred on its width (a little of what lies beside the tower shows). Off: the mod's cap by the narrower side (no zoom in towers).");
@@ -209,6 +210,7 @@ public class Plugin : BaseUnityPlugin
 		Run("Hit", HitFixPatch.TickFree);
 		Run("Wound fix", WoundUnstick.Tick);
 		Run("Wound start fix", WoundStartFix.Tick);
+		Run("Worm pending", WormContextPatch.TickPending);
 		Run("Cog unfreeze", CogUnfreeze.Tick);
 		Run("Blackout", BlackoutFix.Tick);
 		Run("Vignette fix", VignetteFix.Tick);

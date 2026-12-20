@@ -42,6 +42,10 @@ internal static class TestBot
 	private static Func<HeroActions> p2Actions;
 	private static PropertyInfo p2DeviceProp;
 	private static Func<bool> p1Down, p2Down;
+	// El capullo del mod (CoopCocoon): si guarda a P1 en esta sala, el bot va y lo golpea.
+	private static Func<bool> cocoonActive, cocoonForP1, cocoonHere;
+	private static Func<Vector3> cocoonPos;
+	private static float nextCocoonLog;
 
 	private static BotPad pad;
 	private static InputDevice padBefore; // el mando que tenía P2 antes del bot, para devolvérselo al apagar
@@ -278,6 +282,19 @@ internal static class TestBot
 			}
 			p2Down = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(AccessTools.TypeByName("SilksongCoop.CoopHealth"), "P2Down"));
 			p1Down = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(AccessTools.TypeByName("SilksongCoop.CoopP1Down"), "Down"));
+			try
+			{
+				Type cc = AccessTools.TypeByName("SilksongCoop.CoopCocoon");
+				cocoonActive = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(cc, "Active"));
+				cocoonForP1 = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(cc, "ForP1"));
+				cocoonHere = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(cc, "InThisRoom"));
+				cocoonPos = AccessTools.MethodDelegate<Func<Vector3>>(AccessTools.PropertyGetter(cc, "StandPos"));
+			}
+			catch (Exception e)
+			{
+				cocoonActive = null;
+				Plugin.Log.LogWarning("[Test bot] CoopCocoon not found; the bot won't free P1 from the cocoon: " + e.Message);
+			}
 			resolved = true;
 			return true;
 		}
@@ -453,6 +470,7 @@ internal static class TestBot
 		// Objetivo.
 		bool onEnemy = effective == BotMode.StayOnEnemy && nearest != null;
 		bool hasTarget = false;
+		bool onCocoon = false;
 		Vector2 target = me;
 		string targetName = "none";
 		if (onEnemy)
@@ -470,9 +488,17 @@ internal static class TestBot
 				target = p1.transform.position;
 				targetName = "P1";
 			}
+			else if (Down(p1Down) && cocoonActive != null && cocoonActive() && cocoonForP1() && cocoonHere())
+			{
+				// P1 está en el capullo en esta sala: ir hasta él y golpearlo (el mod lo abre a los 3 golpes).
+				hasTarget = true;
+				onCocoon = true;
+				target = cocoonPos();
+				targetName = "P1's cocoon";
+			}
 		}
-		float stop = onEnemy ? 0.3f : 2f;
-		float resume = onEnemy ? 0.8f : 3f;
+		float stop = onEnemy ? 0.3f : onCocoon ? 0.9f : 2f;
+		float resume = onEnemy ? 0.8f : onCocoon ? 1.3f : 3f;
 		float dx = target.x - me.x;
 		int dir = 0;
 		if (hasTarget)
@@ -510,6 +536,27 @@ internal static class TestBot
 			{
 				nextAttackAt = t + 0.45f;
 				attackFrames = 2;
+			}
+		}
+		// Capullo de P1 a tiro (y sin enemigo pegado): mirarlo y golpear; hacia arriba si cuelga justo encima.
+		bool strikeUp = false;
+		if (onCocoon && close == null && Mathf.Abs(dx) <= 1.6f && Mathf.Abs(target.y - me.y) <= 3.5f)
+		{
+			bool right = dx >= 0f;
+			strikeUp = target.y - me.y > 1.2f && Mathf.Abs(dx) <= 1.0f;
+			if (!strikeUp && Mathf.Abs(dx) > 0.2f && s.facingRight != right)
+			{
+				dir = right ? 1 : -1;
+			}
+			if (attackFrames <= 0 && t >= nextAttackAt)
+			{
+				nextAttackAt = t + 0.45f;
+				attackFrames = 2;
+				if (now >= nextCocoonLog)
+				{
+					nextCocoonLog = now + 3f;
+					Plugin.Log.LogInfo($"[Test bot] striking P1's cocoon at ({target.x:F1},{target.y:F1}) from ({me.x:F1},{me.y:F1}){(strikeUp ? " (upwards)" : "")}");
+				}
 			}
 		}
 		if (attackFrames > 0)
@@ -569,6 +616,10 @@ internal static class TestBot
 		if (attack)
 		{
 			pad.Hold(cAttack);
+			if (strikeUp)
+			{
+				pad.Hold(cUp);
+			}
 		}
 
 		if (now >= nextStatusLog)

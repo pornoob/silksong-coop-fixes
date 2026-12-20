@@ -25,6 +25,9 @@
 //    a Idle limpia (y en el segundo caso a la atrapada se le devuelven cuerpo, gravedad y control).
 //  - Los trackers de los gusanos cuentan también a P2: salen junto a la que esté en la arena.
 //  - HitFix no redirige el SINK del gusano: va a la que agarró (ver WormContextPatch.SinkTarget).
+//  - Toque retenido (2026-12-20): el toque es un evento de ENTRADA al customDamageTrigger. Si una entra mientras la FSM
+//    está ocupada con la otra, se guarda un pendiente; al volver la FSM a reposo (+0,3 s), si sigue dentro del trigger
+//    (y viva, en pie, < 8 s), se vuelve a llamar al OnCustomDamageTriggerEntered del juego: la agarra a ella.
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -42,7 +45,7 @@ internal static class WormContextPatch
 	private const float TouchWindow = 0.5f, MaxSequence = 10f;
 
 	private static Action enterP2, exitP2;
-	private static Func<bool> p2Exists, p1Down, p2Parked;
+	private static Func<bool> p2Exists, p1Down, p2Parked, p2Down;
 	private static Func<HeroController> p2Hero, p1Of;
 
 	private sealed class Worm
@@ -81,7 +84,9 @@ internal static class WormContextPatch
 		p2Hero = AccessTools.MethodDelegate<Func<HeroController>>(AccessTools.PropertyGetter(pt, "Hero"));
 		p2Parked = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(pt, "Parked"));
 		p1Down = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(AccessTools.TypeByName("SilksongCoop.CoopP1Down"), "Down"));
+		p2Down = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(AccessTools.TypeByName("SilksongCoop.CoopHealth"), "P2Down"));
 		// The caches hold every FSM seen; empty them whenever a scene goes away (or they keep every room alive).
+		BindPending();
 		UnityEngine.SceneManagement.SceneManager.sceneUnloaded -= ClearCaches;
 		UnityEngine.SceneManagement.SceneManager.sceneUnloaded += ClearCaches;
 		foreach (string m in new[] { "OnEnter", "OnUpdate", "OnFixedUpdate", "OnLateUpdate", "OnExit" })
@@ -97,6 +102,8 @@ internal static class WormContextPatch
 			if (f == null || f.Owner == null) worms.Remove(f);
 		}
 		notWorms.Clear();
+		pendP1.Clear();
+		pendP2.Clear();
 	}
 
 	private static bool IsIdle(string state) => state == "Init" || state == "Idle";
@@ -207,7 +214,7 @@ internal static class WormContextPatch
 	}
 
 	// Called by the game's worm damage-trigger handlers (patches below).
-	internal static void Touched(HeroController h)
+	internal static void Touched(HeroController h, Collider2D col, MonoBehaviour inst)
 	{
 		if (h == null)
 		{
@@ -220,14 +227,203 @@ internal static class WormContextPatch
 			return;
 		}
 		bool isP2 = h == p2Hero();
+		bool held = false;
 		foreach (Worm w in worms.Values)
 		{
-			if (w.Busy && w.OnP2 != isP2 && !w.HeldLogged)
+			if (w.Busy && w.OnP2 != isP2)
 			{
-				w.HeldLogged = true;
-				Plugin.Log.LogInfo($"[Worm] target switch held: FSM in '{w.State}' ({Who(isP2)} touched a worm while '{w.Root.name}' holds {Who(w.OnP2)})");
+				held = true;
+				if (!w.HeldLogged)
+				{
+					w.HeldLogged = true;
+					Plugin.Log.LogInfo($"[Worm] target switch held: FSM in '{w.State}' ({Who(isP2)} touched a worm while '{w.Root.name}' holds {Who(w.OnP2)}; she gets it when it is free if she is still touching)");
+				}
 			}
 		}
+		if (held && col != null && inst != null && !relaunching && attackerEntered != null && groupEntered != null)
+		{
+			Pending p = isP2 ? pendP2 : pendP1;
+			p.On = true;
+			p.Hero = h;
+			p.Col = col;
+			p.Inst = inst;
+			p.Trigger = DamageTriggerOf(inst);
+			p.At = Time.unscaledTime;
+		}
+	}
+
+	// ---- Touches held while the FSM was busy with the other player ----
+
+	private sealed class Pending
+	{
+		public bool On;
+		public HeroController Hero;
+		public Collider2D Col, Trigger;
+		public MonoBehaviour Inst;
+		public float At;
+
+		public void Clear()
+		{
+			On = false;
+			Hero = null;
+			Col = Trigger = null;
+			Inst = null;
+		}
+	}
+
+	private const float PendingLife = 8f, RelaunchDelay = 0.3f;
+	private static readonly Pending pendP1 = new Pending(), pendP2 = new Pending();
+	private static float restAt = -100f;
+	private static bool relaunching;
+
+	// Bound in TargetMethods (BindPending); null if the game changed: held touches are then not kept (as before).
+	private static AccessTools.FieldRef<RangeAttacker, TriggerEnterEvent> attackerDamageTrigger;
+	private static AccessTools.FieldRef<RangeAttackGroup, TriggerEnterEvent> groupDamageTrigger;
+	private static AccessTools.FieldRef<RangeAttackGroup, bool> groupAnyActive;
+	private static Action<RangeAttacker, Collider2D, GameObject> attackerEntered;
+	private static Action<RangeAttackGroup, Collider2D, GameObject> groupEntered;
+
+	private static void BindPending()
+	{
+		try
+		{
+			attackerDamageTrigger = AccessTools.FieldRefAccess<RangeAttacker, TriggerEnterEvent>("customDamageTrigger");
+			groupDamageTrigger = AccessTools.FieldRefAccess<RangeAttackGroup, TriggerEnterEvent>("customDamageTrigger");
+			groupAnyActive = AccessTools.FieldRefAccess<RangeAttackGroup, bool>("anyAttackerActive");
+			attackerEntered = AccessTools.MethodDelegate<Action<RangeAttacker, Collider2D, GameObject>>(AccessTools.Method(typeof(RangeAttacker), "OnCustomDamageTriggerEntered"));
+			groupEntered = AccessTools.MethodDelegate<Action<RangeAttackGroup, Collider2D, GameObject>>(AccessTools.Method(typeof(RangeAttackGroup), "OnCustomDamageTriggerEntered"));
+		}
+		catch (Exception e)
+		{
+			attackerEntered = null;
+			groupEntered = null;
+			Plugin.Log.LogWarning("[Worm] held touches won't be replayed (game internals not found): " + e.Message);
+		}
+	}
+
+	// The worm's own damage trigger collider (its customDamageTrigger, a TriggerEnterEvent): read once per held touch.
+	private static Collider2D DamageTriggerOf(MonoBehaviour inst)
+	{
+		TriggerEnterEvent t = inst is RangeAttacker a ? attackerDamageTrigger(a) : inst is RangeAttackGroup g ? groupDamageTrigger(g) : null;
+		return t != null ? t.GetComponent<Collider2D>() : null;
+	}
+
+	private static void MarkRest() => restAt = Time.unscaledTime;
+
+	internal static void TickPending()
+	{
+		if (!pendP1.On && !pendP2.On)
+		{
+			return;
+		}
+		if (!On || !p2Exists())
+		{
+			if (pendP1.On) Drop(pendP1, false, "co-op or the fix off");
+			if (pendP2.On) Drop(pendP2, true, "co-op or the fix off");
+			return;
+		}
+		TryRelaunch(pendP1, false);
+		TryRelaunch(pendP2, true);
+	}
+
+	private static void Drop(Pending p, bool isP2, string why)
+	{
+		p.Clear();
+		Plugin.Log.LogInfo($"[Worm] {Who(isP2)} pending touch dropped ({why})");
+	}
+
+	private static void TryRelaunch(Pending p, bool isP2)
+	{
+		if (!p.On)
+		{
+			return;
+		}
+		float now = Time.unscaledTime;
+		if (now - p.At > PendingLife)
+		{
+			Drop(p, isP2, $"older than {PendingLife:F0} s");
+			return;
+		}
+		foreach (Worm w in worms.Values)
+		{
+			if (w.Busy)
+			{
+				if (w.OnP2 == isP2)
+				{
+					Drop(p, isP2, "she was grabbed meanwhile");
+				}
+				return; // still busy (or busy again): wait
+			}
+		}
+		if (now - restAt < RelaunchDelay)
+		{
+			return;
+		}
+		HeroController h = p.Hero;
+		string why = null;
+		if (h == null || !h.gameObject.activeInHierarchy)
+		{
+			why = "player gone";
+		}
+		else if (h.cState.dead || h.cState.hazardDeath || h.cState.hazardRespawning)
+		{
+			why = "dead or respawning";
+		}
+		else if (isP2 ? (h != p2Hero() || p2Parked() || p2Down()) : (h != p1Of() || p1Down()))
+		{
+			why = "down or parked";
+		}
+		else if (p.Inst == null)
+		{
+			why = "worm gone";
+		}
+		else if (p.Inst is RangeAttackGroup g0 && !groupAnyActive(g0))
+		{
+			why = "the worms went back under the sand";
+		}
+		else if (p.Col == null || !p.Col.enabled || !p.Col.gameObject.activeInHierarchy)
+		{
+			why = "her collider is off";
+		}
+		else if (p.Trigger == null || !p.Trigger.enabled || !p.Trigger.gameObject.activeInHierarchy)
+		{
+			why = "the worm's damage trigger is off";
+		}
+		else if (!p.Col.IsTouching(p.Trigger) && !p.Col.Distance(p.Trigger).isOverlapped)
+		{
+			why = "no longer touching it";
+		}
+		if (why != null)
+		{
+			Drop(p, isP2, why);
+			return;
+		}
+		if (!h.CanTakeDamageIgnoreInvul())
+		{
+			return; // e.g. mid-transition: wait, it expires at PendingLife
+		}
+		Collider2D col = p.Col;
+		MonoBehaviour inst = p.Inst;
+		GameObject sender = p.Trigger.gameObject;
+		p.Clear();
+		relaunching = true;
+		try
+		{
+			// The game's own handler, patched: WormTouchPatch marks her as the toucher, so StartSequence picks her.
+			if (inst is RangeAttackGroup g)
+			{
+				groupEntered(g, col, sender);
+			}
+			else
+			{
+				attackerEntered((RangeAttacker)inst, col, sender);
+			}
+		}
+		finally
+		{
+			relaunching = false;
+		}
+		Plugin.Log.LogInfo($"[Worm] {Who(isP2)} was touching a worm while it held the other; grabbed now");
 	}
 
 	internal static void SetTouching(HeroController h) => touching = h;
@@ -296,6 +492,7 @@ internal static class WormContextPatch
 		string why = w.ResetWhy;
 		w.Busy = false;
 		w.Reset = false;
+		MarkRest();
 		if (wasP2 && !P2Usable())
 		{
 			w.OnP2 = false;
@@ -337,6 +534,10 @@ internal static class WormContextPatch
 			{
 				if (idle)
 				{
+					if (w.Busy)
+					{
+						MarkRest();
+					}
 					w.Busy = false;
 				}
 				else if (!w.Busy)
@@ -401,7 +602,7 @@ internal static class WormTouchPatch
 		yield return AccessTools.Method(typeof(RangeAttackGroup), "OnCustomDamageTriggerEntered");
 	}
 
-	private static void Prefix(Collider2D collision, out bool __state)
+	private static void Prefix(MonoBehaviour __instance, Collider2D collision, out bool __state)
 	{
 		__state = false;
 		try
@@ -417,7 +618,7 @@ internal static class WormTouchPatch
 			}
 			WormContextPatch.SetTouching(h);
 			__state = true;
-			WormContextPatch.Touched(h);
+			WormContextPatch.Touched(h, collision, __instance);
 		}
 		catch (Exception e)
 		{
