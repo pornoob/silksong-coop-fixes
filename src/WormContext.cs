@@ -562,6 +562,20 @@ internal static class WormContextPatch
 	internal static void SetTouching(HeroController h) => touching = h;
 
 	// The hero the worm whose damager is 'go' is grabbing right now (for HitFix: the SINK hit goes there).
+	// A worm sequence is running on P2 (for the camera: she is being dragged away).
+	internal static bool HoldsP2()
+	{
+		foreach (Worm w in worms.Values)
+		{
+			// Not a stale flag: the FSM object still there and the sequence within its time limit.
+			if (w.Busy && w.OnP2 && On && w.Root != null && w.Root.gameObject.activeInHierarchy && Time.unscaledTime - w.BusySince <= MaxSequence + 1f)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
 	internal static bool SinkTarget(GameObject go, out HeroController target)
 	{
 		target = null;

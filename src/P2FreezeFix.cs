@@ -105,7 +105,7 @@ internal static class P2FreezeFix
 		Plugin.Log.LogInfo(head + Caller());
 	}
 
-	// The executing FSM (the usual caller, through a CameraFreezeInPlace action) and 3 useful stack frames.
+	// The executing FSM (the usual caller, through a CameraFreezeInPlace action). No stack trace: it costs a hitch.
 	private static string Caller()
 	{
 		var sb = new StringBuilder();
@@ -116,34 +116,9 @@ internal static class P2FreezeFix
 			sb.Append("FSM '").Append(go != null ? go.name : "?").Append('/').Append(f.Name).Append("' state '")
 				.Append(FsmExecutionStack.ExecutingStateName ?? "?").Append("'; ");
 		}
-		var st = new System.Diagnostics.StackTrace(2, false);
-		int n = 0;
-		for (int i = 0; i < st.FrameCount && n < 3; i++)
+		if (f == null)
 		{
-			MethodBase m = st.GetFrame(i)?.GetMethod();
-			if (m == null)
-			{
-				continue;
-			}
-			Type t = m.DeclaringType;
-			string name = m.Name;
-			if ((t != null && (t == typeof(P2FreezeFix) || t.Namespace == "HarmonyLib")) || name.Contains("FreezeInPlace") || name.Contains("StopFreeze"))
-			{
-				continue;
-			}
-			if (n++ > 0)
-			{
-				sb.Append(" < ");
-			}
-			if (t != null)
-			{
-				sb.Append(t.Name).Append('.');
-			}
-			sb.Append(name);
-		}
-		if (n == 0)
-		{
-			sb.Append("(no stack)");
+			sb.Append("(no FSM running)");
 		}
 		return sb.ToString();
 	}

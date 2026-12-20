@@ -89,7 +89,7 @@ internal static class Rescue
 		Unfreeze(gc.cameraController, p1, p2, gm);
 		if (!Enabled.Value || gm.GameState != GameState.PLAYING || gm.IsInSceneTransition || Time.timeScale <= Mathf.Epsilon
 			|| !p2.gameObject.activeInHierarchy || Busy(p1.cState) || Busy(p2.cState) || p1Down() || p2Down()
-			|| CameraFocus.Focus != 0) // a player asked for the camera (L3+R3): the other may be off-screen on purpose
+			|| CameraFocus.Effective != 0) // a player asked for the camera (L3+R3): the other may be off-screen on purpose
 		{
 			offscreen = 0f;
 			return;
