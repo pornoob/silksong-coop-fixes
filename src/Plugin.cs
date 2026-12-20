@@ -216,6 +216,7 @@ public class Plugin : BaseUnityPlugin
 		Run("Wound fix", WoundUnstick.Tick);
 		Run("Wound start fix", WoundStartFix.Tick);
 		Run("Worm copies", WormContextPatch.Tick);
+		Run("Hit-stop", P2HitStopFix.Tick);
 		Run("Cog unfreeze", CogUnfreeze.Tick);
 		Run("Blackout", BlackoutFix.Tick);
 		Run("Vignette fix", VignetteFix.Tick);
