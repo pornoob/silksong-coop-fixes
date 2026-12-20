@@ -202,7 +202,8 @@ internal static class LiftStickFix
 			{
 				continue; // destroyed: purged at the next rebuild
 			}
-			if (cages && sticks[i].Cage != null)
+			// With the wait on, the cage gave P2 her chance to walk in: no pulling her inside afterwards.
+			if (cages && sticks[i].Cage != null && !(CageWait != null && CageWait.Value > 0f))
 			{
 				CageRide(ref sticks[i], p2, point);
 			}
