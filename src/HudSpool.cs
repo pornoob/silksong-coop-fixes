@@ -746,8 +746,68 @@ internal static class HudSpool
 	}
 
 	// Look like P1's threads: same tk2d scale, colour, material and draw order as a P1 thread on screen.
+	private static AccessTools.FieldRef<SilkChunk, Color> chunkRegularTint, chunkMaggotedColor;
+	private static AccessTools.FieldRef<SilkChunk, float> chunkBindableLerp;
+	private static SilkChunk tintTemplate;
+	private static bool chunkTintBroken;
+
+	// P2's thread colour comes from P2's own state (plain, or the maggot green while SHE has maggots), read from the
+	// game's thread prefab. Copying it from one of P1's threads left P2's spool green after her cure whenever P1 had had
+	// maggots and then no silk (no P1 thread left on screen to copy the plain colour back from).
+	private static bool OwnThreadColour(GameObject c, out Color colour)
+	{
+		colour = default;
+		if (chunkTintBroken || p1SilkSpool == null)
+		{
+			return false;
+		}
+		try
+		{
+			if (chunkRegularTint == null)
+			{
+				chunkRegularTint = AccessTools.FieldRefAccess<SilkChunk, Color>("regularTint");
+				chunkMaggotedColor = AccessTools.FieldRefAccess<SilkChunk, Color>("maggotedColor");
+				chunkBindableLerp = AccessTools.FieldRefAccess<SilkChunk, float>("bindableColourLerp");
+			}
+			if (tintTemplate == null)
+			{
+				silkChunkPrefab ??= AccessTools.Field(typeof(SilkSpool), "silkChunkPrefab");
+				var prefab = (GameObject)silkChunkPrefab.GetValue(p1SilkSpool);
+				tintTemplate = prefab != null ? prefab.GetComponent<SilkChunk>() : null;
+				if (tintTemplate == null)
+				{
+					return false;
+				}
+			}
+			HeroController h2 = Coop.Bind() && Coop.P2Exists() ? Coop.P2Hero() : null;
+			if (h2 != null && h2.cState.isMaggoted)
+			{
+				Color m = chunkMaggotedColor(tintTemplate);
+				bool glow = chunkGlow.TryGetValue(c, out bool g) && g;
+				colour = glow ? Color.Lerp(m, chunkRegularTint(tintTemplate), chunkBindableLerp(tintTemplate)) : m;
+			}
+			else
+			{
+				colour = chunkRegularTint(tintTemplate);
+			}
+			return true;
+		}
+		catch (Exception e)
+		{
+			chunkTintBroken = true;
+			Plugin.Log.LogWarning("[HUD spool] thread colours not readable, P2's threads copy P1's colour as before: " + e.Message);
+			return false;
+		}
+	}
+
 	private static void MatchP1Look(GameObject c)
 	{
+		bool ownColour = OwnThreadColour(c, out Color own);
+		if (ownColour)
+		{
+			var d0 = c.GetComponent<tk2dBaseSprite>();
+			if (d0 != null && d0.color != own) d0.color = own;
+		}
 		if (p1ChunkParentT == null) return;
 		Transform p1c = null;
 		for (int ci = 0; ci < p1ChunkParentT.childCount; ci++)
@@ -763,7 +823,7 @@ internal static class HudSpool
 			if (dst.scale != src.scale) dst.scale = src.scale;
 			// Colour only from a P1 thread at rest (not mid fade or tinted by maggots/acid).
 			var srcAn = p1c.GetComponent<tk2dSpriteAnimator>();
-			if (srcAn != null && srcAn.CurrentClip != null && srcAn.CurrentClip.name.Contains("Idle"))
+			if (!ownColour && srcAn != null && srcAn.CurrentClip != null && srcAn.CurrentClip.name.Contains("Idle"))
 			{
 				dst.color = src.color;
 			}
