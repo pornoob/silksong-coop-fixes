@@ -381,6 +381,28 @@ internal static class SafeSpot
 	private static int recentSceneHandle;
 	private static float nextSample;
 	private static float buriedFor;
+	// Each hero's own last safe footing in this scene (0 = P1, 1 = P2), taken only while she had control.
+	private static readonly Vector3[] lastFoot = new Vector3[2];
+	private static readonly bool[] lastFootSet = new bool[2];
+
+	// The last safe footing this hero stood on in this room, if it is still free of terrain and danger.
+	public static bool LastFooting(HeroController h, int who, out Vector3 pos)
+	{
+		pos = lastFoot[who];
+		if (!lastFootSet[who] || recentScene != UnityEngine.SceneManagement.SceneManager.GetActiveScene().name)
+		{
+			return false;
+		}
+		if (!OutOfRoom.InRoom(pos) || OutOfRoom.UnderSand(pos) || InSolid(h, pos) || Danger(pos) != null)
+		{
+			return false;
+		}
+		// Ground still below (a platform or breakable floor she stood on may be gone): terrain under the body's centre
+		// within the body's half height plus a little (the mod's ground mask).
+		Collider2D body = h != null ? h.GetComponent<Collider2D>() : null;
+		float reach = (body != null && body.enabled ? h.transform.position.y - body.bounds.min.y : 1.3f) + 0.5f;
+		return Physics2D.Raycast(pos, Vector2.down, Mathf.Clamp(reach, 0.5f, 3.5f), 8448).collider != null;
+	}
 
 	private static bool GoodFooting(HeroController h)
 	{
@@ -403,16 +425,24 @@ internal static class SafeSpot
 				recentScene = scene;
 				recent.Clear();
 				buriedFor = 0f;
+				lastFootSet[0] = lastFootSet[1] = false;
 			}
 		}
 		if (Time.unscaledTime >= nextSample)
 		{
 			nextSample = Time.unscaledTime + 0.5f;
-			foreach (HeroController h in new[] { p1, p2 })
+			for (int k = 0; k < 2; k++)
 			{
+				HeroController h = k == 0 ? p1 : p2;
 				if (GoodFooting(h))
 				{
 					Vector3 p = h.transform.position;
+					// Her own: never while held (a grab may lift her before onGround catches up).
+					if (!h.controlReqlinquished && h.acceptingInput)
+					{
+						lastFoot[k] = p;
+						lastFootSet[k] = true;
+					}
 					if (!recent.Exists(r => Vector2.Distance(r, p) <= 1.5f))
 					{
 						recent.Add(p);
@@ -586,6 +616,21 @@ internal static class P1CocoonPatch
 
 	private static void Prefix()
 	{
+		if (HeldCocoon.Take(false, out Vector3 foot, out Vector3 died))
+		{
+			float offset = (float)AccessTools.Field(t, "downFeetOffset").GetValue(null);
+			// The mod's own "last footing" is put back after the cocoon is placed (Finalizer).
+			prevSafe = AccessTools.Field(t, "p1LastSafe").GetValue(null);
+			prevScene = AccessTools.Field(t, "p1LastSafeScene").GetValue(null);
+			restore = true;
+			AccessTools.Field(t, "p1LastSafe").SetValue(null, foot);
+			AccessTools.Field(t, "p1LastSafeScene").SetValue(null, AccessTools.Field(t, "downScene").GetValue(null));
+			AccessTools.Field(t, "downPos").SetValue(null, foot);
+			AccessTools.Field(t, "downFeetY").SetValue(null, foot.y - offset);
+			Plugin.Log.LogInfo($"[Hazard fix] P1 died held in the air at {died}: cocoon goes to her last safe footing {foot}");
+			return;
+		}
+		restore = false;
 		if (!(bool)AccessTools.Field(t, "downByHazard").GetValue(null) || !SafeSpot.Get(out Vector3 safe))
 		{
 			return;
@@ -594,6 +639,20 @@ internal static class P1CocoonPatch
 		AccessTools.Field(t, "p1LastSafeScene").SetValue(null, AccessTools.Field(t, "downScene").GetValue(null));
 		AccessTools.Field(t, "downPos").SetValue(null, safe);
 		Plugin.Log.LogInfo($"[Hazard fix] P1's cocoon goes to a safe footing {safe}, not the last footing (may be quicksand)");
+	}
+
+	private static bool restore;
+	private static object prevSafe, prevScene;
+
+	private static Exception Finalizer(Exception __exception)
+	{
+		if (restore)
+		{
+			restore = false;
+			AccessTools.Field(t, "p1LastSafe").SetValue(null, prevSafe);
+			AccessTools.Field(t, "p1LastSafeScene").SetValue(null, prevScene);
+		}
+		return __exception;
 	}
 }
 
@@ -610,6 +669,22 @@ internal static class P2CocoonPatch
 
 	private static void Prefix()
 	{
+		if (HeldCocoon.Take(true, out Vector3 foot, out Vector3 died))
+		{
+			GameManager g = GameManager.instance;
+			float offset = (float)AccessTools.Field(t, "downFeetOffset").GetValue(null);
+			// The mod's own "last footing" (also read by CoopHealth.TryGetP2Footing) is put back after the cocoon is placed.
+			prevSafe = AccessTools.Field(t, "lastSafePos").GetValue(null);
+			prevScene = AccessTools.Field(t, "lastSafeScene").GetValue(null);
+			restore = true;
+			AccessTools.Field(t, "lastSafePos").SetValue(null, foot);
+			AccessTools.Field(t, "lastSafeScene").SetValue(null, g != null ? g.GetSceneNameString() : null);
+			AccessTools.Field(t, "downPos").SetValue(null, foot);
+			AccessTools.Field(t, "downFeetY").SetValue(null, foot.y - offset);
+			Plugin.Log.LogInfo($"[Hazard fix] P2 died held in the air at {died}: cocoon goes to her last safe footing {foot}");
+			return;
+		}
+		restore = false;
 		if (!(bool)AccessTools.Field(t, "downByHazard").GetValue(null) || !SafeSpot.Get(out Vector3 safe))
 		{
 			return;
@@ -619,6 +694,20 @@ internal static class P2CocoonPatch
 		AccessTools.Field(t, "lastSafeScene").SetValue(null, gm != null ? gm.GetSceneNameString() : null);
 		AccessTools.Field(t, "downPos").SetValue(null, safe);
 		Plugin.Log.LogInfo($"[Hazard fix] P2's cocoon goes to the room's hazard respawn {safe}, not the last footing (may be quicksand)");
+	}
+
+	private static bool restore;
+	private static object prevSafe, prevScene;
+
+	private static Exception Finalizer(Exception __exception)
+	{
+		if (restore)
+		{
+			restore = false;
+			AccessTools.Field(t, "lastSafePos").SetValue(null, prevSafe);
+			AccessTools.Field(t, "lastSafeScene").SetValue(null, prevScene);
+		}
+		return __exception;
 	}
 }
 

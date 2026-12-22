@@ -581,7 +581,78 @@ internal static class WoundStartFix
 		{
 			Plugin.Log.LogWarning("[Wound start] retargeting the enemy failed (event still delivered): " + (e.InnerException ?? e).Message);
 		}
+		HandGrabWindow(sender, other, otherFsm, ev);
 		Coop.RunAs(other, () => otherFsm.ProcessEvent(ev, data));
+	}
+
+	private static bool grabLooked;
+	private static Action<Fsm> grabBegin;
+	private static Action<Fsm, string> grabEnd;
+	private static Func<Fsm, bool> grabHolds;
+	private static Func<bool> grabHoldingP2;
+
+	// A grab ('Hero Grab'...) handed to the other hero must take the enemy's FSM with it. Its later states drive the
+	// grabbed hero through HeroController.instance and the 'Hero' global (take control, hide the body, carry, kill):
+	// left in P1's context they hit P1 while P2's wound FSM plays the grab (Aqueduct_07: P2 carried up and killed by a
+	// Swamp Barnacle, P1 left hidden with no control). The co-op mod already has that tool for grabs its own check
+	// sends to P2: a grab window (CoopGrab.Begin), during which the enemy's FSM runs in P2 context until P2 is released
+	// (or 1.5 s if the grab never takes hold). Handed to P2: open one; handed back to P1: close the mod's window.
+	private static void HandGrabWindow(Fsm sender, HeroController other, Fsm otherFsm, FsmEvent ev)
+	{
+		try
+		{
+			if (sender == null || other == null || ev == null)
+			{
+				return;
+			}
+			string dest = Destination(otherFsm, ev) ?? "";
+			string evName = ev.Name ?? "";
+			if (dest.IndexOf("Grab", StringComparison.OrdinalIgnoreCase) < 0 && evName.IndexOf("Grab", StringComparison.OrdinalIgnoreCase) < 0)
+			{
+				return;
+			}
+			if (!grabLooked)
+			{
+				grabLooked = true;
+				try
+				{
+					Type t = AccessTools.TypeByName("SilksongCoop.CoopGrab");
+					grabBegin = AccessTools.MethodDelegate<Action<Fsm>>(AccessTools.Method(t, "Begin", new[] { typeof(Fsm) }));
+					grabEnd = AccessTools.MethodDelegate<Action<Fsm, string>>(AccessTools.Method(t, "End", new[] { typeof(Fsm), typeof(string) }));
+					grabHolds = AccessTools.MethodDelegate<Func<Fsm, bool>>(AccessTools.Method(t, "Holds", new[] { typeof(Fsm) }));
+					grabHoldingP2 = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(t, "HoldingP2"));
+				}
+				catch (Exception e)
+				{
+					// Only a binding failure turns the hand-over off for good; a throw from a call below does not.
+					grabBegin = null;
+					Plugin.Log.LogWarning("[Wound start] SilksongCoop.CoopGrab not found, grab hand-over off: " + (e.InnerException ?? e).Message);
+				}
+			}
+			if (grabBegin == null || grabEnd == null || grabHolds == null || grabHoldingP2 == null)
+			{
+				return;
+			}
+			bool toP2 = ReferenceEquals(other, p2Hero);
+			bool held = grabHolds(sender);
+			GameObject go = sender.GameObject;
+			string name = (go != null ? go.name : "?") + "/" + sender.Name;
+			if (toP2 && !held)
+			{
+				grabBegin(sender);
+				Plugin.Log.LogInfo($"[Wound start] grab '{evName}' -> '{dest}' handed to P2: '{name}' runs in P2 context (the mod's grab window) so it holds P2, not P1");
+			}
+			else if (!toP2 && held && !grabHoldingP2())
+			{
+				// (Not while one of the mod's windows has really taken hold of P2: then P2 is the one being carried.)
+				grabEnd(sender, "grab handed to P1 (she touched it)");
+				Plugin.Log.LogInfo($"[Wound start] grab '{evName}' -> '{dest}' handed to P1: the mod's P2 grab window of '{name}' closed, so it holds P1");
+			}
+		}
+		catch (Exception e)
+		{
+			Plugin.Log.LogWarning("[Wound start] grab window hand-over failed, enemy FSM stays in its context: " + (e.InnerException ?? e).Message);
+		}
 	}
 }
 

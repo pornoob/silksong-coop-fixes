@@ -60,7 +60,7 @@ internal static class MapFix
 	private static readonly List<PlayMakerFSM> fsms = new List<PlayMakerFSM>();
 
 	// Into a reused list: GetComponents<T>() makes a new array per hero per frame.
-	private static PlayMakerFSM MapFsm(HeroController h)
+	internal static PlayMakerFSM MapFsm(HeroController h)
 	{
 		h.GetComponents(fsms);
 		PlayMakerFSM found = null;

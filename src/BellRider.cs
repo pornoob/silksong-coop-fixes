@@ -17,6 +17,9 @@ internal static class BellRider
 	private static Transform lastParent;
 	private static MeshRenderer hiddenP2;
 
+	// True while the bell ride keeps this hero's body hidden on purpose (P2 while P1 rides).
+	internal static bool Hides(MeshRenderer r) => r != null && hiddenP2 == r;
+
 	private static string Chain(Transform t)
 	{
 		var sb = new StringBuilder();

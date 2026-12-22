@@ -37,7 +37,7 @@ internal static class OutOfRoom
 	private static bool bound, bindFailed;
 	private static Func<bool> p2Parked, p1Down, p2Down, cutscene;
 
-	private static bool Bind()
+	internal static bool Bind()
 	{
 		if (bound) return true;
 		if (bindFailed || !Coop.Bind()) return false;
@@ -168,7 +168,7 @@ internal static class OutOfRoom
 	private static readonly Watch w1 = new Watch(), w2 = new Watch();
 
 	// A hero the net may move right now: alive, not respawning, not in a transition, not down or parked.
-	private static bool Movable(HeroController h, bool isP2)
+	internal static bool Movable(HeroController h, bool isP2)
 	{
 		if (h == null || !h.gameObject.activeInHierarchy) return false;
 		var s = h.cState;
@@ -177,7 +177,13 @@ internal static class OutOfRoom
 		return true;
 	}
 
-	private static bool WorldOk(out GameManager gm)
+	// Down (P1) or down/parked (P2), from the co-op mod. Needs Bind().
+	internal static bool DownOrParked(bool isP2) => isP2 ? (p2Parked() || p2Down()) : p1Down();
+
+	// The co-op mod's cutscene follow (P2 held next to P1 while P1 has no control). Needs Bind().
+	internal static bool CutsceneFollow() => cutscene != null && cutscene();
+
+	internal static bool WorldOk(out GameManager gm)
 	{
 		gm = GameManager.instance;
 		return gm != null && gm.GameState == GlobalEnums.GameState.PLAYING && !gm.IsInSceneTransition && !gm.isPaused
