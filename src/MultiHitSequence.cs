@@ -38,6 +38,7 @@ internal static class MultiHitSequence
 		internal bool OwnerIsP1;
 		internal float GapP1, GapP2;
 		internal float Until, LastActivity;
+		internal float Started; // unscaled time of the first event
 		internal int Kept, Suppressed, Moved;
 	}
 
@@ -77,6 +78,7 @@ internal static class MultiHitSequence
 			GapP2 = gapP2,
 			Until = now + Grace,
 			LastActivity = now,
+			Started = now,
 		});
 	}
 

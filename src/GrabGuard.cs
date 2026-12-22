@@ -11,13 +11,14 @@
 // banco del mod, ni agarrada por una ventana de agarre del mod, ni entrando por una puerta, ni interactuando en lugar
 // de P1, ni en el cutscene follow):
 //  - Se recuerda quién le quitó el control (una FSM de escena viva, no de las heroínas). Si esa FSM es de un enemigo
-//    y el enemigo murió o se desactivó (y su FSM no cambia de estado durante 1 s), desapareció, o su agarre resultó
-//    ser de la otra heroína: se la suelta (control, animación, gravedad y cuerpo visible; desenganchada si colgaba
+//    y el enemigo murió o se desactivó (y su FSM no cambia de estado mientras tanto), desapareció, o su agarre resultó
+//    ser de la otra heroína: 1 s si parece agarrada (escondida, colgando sin gravedad o enganchada a él), si no 5 s
+//    quieta; se la suelta (control, animación, gravedad y cuerpo visible; desenganchada si colgaba
 //    del enemigo). Si no es de un enemigo, solo cuenta que su objeto se destruya, y además 5 s sin moverse.
 //  - Red lenta sin dueño conocido: en el aire, sin gravedad, quieta 20 s; o en el suelo, quieta 60 s sin que NINGUNA
 //    de las dos haya tenido control, sin diálogo, mensaje de objeto esperando botón, banco, interacción, inventario
 //    ni mapa; en ambos casos sin que la FSM que la retiene cambie de estado.
-//  - Con control pero invisible 2 s (no por el viaje en la Bestia Campana): se la vuelve a mostrar.
+//  - Con control pero invisible 2 s, si la escondió la FSM de un enemigo o un enemigo la tuvo hace < 5 s: se la muestra.
 //  - Si su control está bloqueado (HeroLockStates.ControlLocked) no se toca nada más; se avisa una vez.
 // Además, para Fixes.CocoonAtFootingWhenHeld, se anota cuándo estuvo cada una sin control por última vez (al morir
 // un golpe le devuelve el control justo antes de Die, así que hay que mirar un poco atrás). Log: [Grab guard].
@@ -42,6 +43,7 @@ internal static class GrabGuard
 	private const float HungAirSeconds = 20f;
 	private const float HungGroundSeconds = 60f;
 	private const float StillDistance = 0.05f;
+	private const float ReshowWindow = 5f;
 
 	private sealed class Hold
 	{
@@ -52,6 +54,7 @@ internal static class GrabGuard
 		public HealthManager Hm;
 		public bool Enemy;
 		public int Scene;
+		public float At; // unscaled time it took her control
 		public float GoneFor;
 		public string GoneState; // the holder FSM's state while the "dead / switched off" second is counted
 		public bool Split; // the holder's grab turned out to be the other hero's
@@ -63,11 +66,12 @@ internal static class GrabGuard
 		public Rigidbody2D Rb;
 		public MeshRenderer Mr;
 		public Hold Hold;
-		public float LastRelinquished = -100f;
 		public float HungFor, HiddenFor;
 		public Vector3 Anchor;
 		public string HolderState;
 		public bool Locked; // a release found her control locked: wait until she has it again
+		public float EnemyHeldAt = -100f; // last time an enemy (recorded Hold, or the mod's grab window on P2) held her
+		public bool EnemyHid; // an enemy FSM hid her body and she has not been visible since
 	}
 
 	private static readonly Watch w1 = new Watch(), w2 = new Watch();
@@ -197,7 +201,12 @@ internal static class GrabGuard
 				Hm = hm,
 				Enemy = hm != null,
 				Scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().handle,
+				At = Time.unscaledTime,
 			};
+			if (hm != null)
+			{
+				w.EnemyHeldAt = Time.unscaledTime;
+			}
 			w.HolderState = f.ActiveStateName;
 		}
 		catch (Exception e)
@@ -215,27 +224,65 @@ internal static class GrabGuard
 		Watch w = ReferenceEquals(h, w1.Hero) ? w1 : ReferenceEquals(h, w2.Hero) ? w2 : null;
 		if (w != null)
 		{
+			if (w.Hold != null && w.Hold.Enemy)
+			{
+				w.EnemyHeldAt = Time.unscaledTime;
+			}
 			w.Hold = null;
 			w.HungFor = 0f;
 			w.Locked = false;
 		}
 	}
 
+	// Postfix of SetMeshRenderer.OnEnter: an enemy's FSM hid a hero's body (a grab's hide).
+	internal static void OnSetMeshRenderer(HutongGames.PlayMaker.Actions.SetMeshRenderer a)
+	{
+		try
+		{
+			if (!On || a == null || a.Fsm == null || (a.active != null && a.active.Value))
+			{
+				return;
+			}
+			GameObject target = a.Fsm.GetOwnerDefaultTarget(a.gameObject);
+			GameObject owner = a.Fsm.GameObject;
+			if (target == null || owner == null || !Coop.Bind())
+			{
+				return;
+			}
+			HeroController h = target.GetComponent<HeroController>();
+			Watch w = h != null ? For(h, out bool _) : null;
+			if (w == null || owner.transform.IsChildOf(h.transform) || owner.GetComponentInParent<HealthManager>() == null)
+			{
+				return;
+			}
+			w.EnemyHid = true;
+		}
+		catch (Exception e)
+		{
+			Plugin.Log.LogWarning("[Grab guard] hide hook failed: " + e.Message);
+		}
+	}
+
 	// ---- Bug 2 support: was this hero held (no control) up to a moment ago? ----
 
-	// Seconds since the hero last had her control taken (0 if she has none now); large if never or unknown.
-	internal static float SinceRelinquished(HeroController h)
+	// Seconds since an enemy last held this hero (a recorded enemy Hold, or the mod's grab window on P2); 0 if one
+	// holds her now; large if never or unknown. A lethal hit's RegainControl ends the Hold just before Die, hence the time.
+	internal static float SinceEnemyHold(HeroController h)
 	{
-		if (h == null)
+		Watch w = h == null ? null : ReferenceEquals(h, w1.Hero) ? w1 : ReferenceEquals(h, w2.Hero) ? w2 : null;
+		if (w == null)
 		{
 			return 999f;
 		}
-		if (h.controlReqlinquished)
+		if (w.Hold != null && w.Hold.Enemy)
 		{
 			return 0f;
 		}
-		Watch w = ReferenceEquals(h, w1.Hero) ? w1 : ReferenceEquals(h, w2.Hero) ? w2 : null;
-		return w != null ? Time.unscaledTime - w.LastRelinquished : 999f;
+		if (ReferenceEquals(w, w2) && modOk && holdingP2())
+		{
+			return 0f;
+		}
+		return Time.unscaledTime - w.EnemyHeldAt;
 	}
 
 	// ---- Per frame ----
@@ -258,15 +305,27 @@ internal static class GrabGuard
 		Refresh(w1, p1);
 		Refresh(w2, p2);
 		float now = Time.unscaledTime;
-		if (p1 != null && p1.controlReqlinquished)
+		if (!OutOfRoom.Bind() || !BindMod())
 		{
-			w1.LastRelinquished = now;
+			return;
 		}
-		if (p2 != null && p2.controlReqlinquished)
+		if (w1.Hold != null && w1.Hold.Enemy)
 		{
-			w2.LastRelinquished = now;
+			w1.EnemyHeldAt = now;
 		}
-		if (!guard || !OutOfRoom.Bind() || !BindMod())
+		if ((w2.Hold != null && w2.Hold.Enemy) || holdingP2())
+		{
+			w2.EnemyHeldAt = now;
+		}
+		if (w1.Mr != null && w1.Mr.enabled)
+		{
+			w1.EnemyHid = false;
+		}
+		if (w2.Mr != null && w2.Mr.enabled)
+		{
+			w2.EnemyHid = false;
+		}
+		if (!guard)
 		{
 			return;
 		}
@@ -309,26 +368,15 @@ internal static class GrabGuard
 			w.Locked = false;
 			return;
 		}
-		// P2 held by the co-op mod on purpose. (P1 starts the cutscene follow herself just by losing control, so for
-		// P1 it is no reason to wait.)
-		if (isP2 && ModHoldsP2(h) != null)
-		{
-			w.HungFor = 0f;
-			w.HiddenFor = 0f;
-			if (w.Hold != null)
-			{
-				w.Hold.GoneFor = 0f;
-			}
-			return;
-		}
-
-		// Visible again: in control but hidden (a grab's hide that hit the hero who wasn't grabbed).
+		// Visible again: in control but hidden. Only a hide we can pin on an enemy (its FSM hid her body, or an enemy
+		// held her a moment ago): the mod and the game also hide heroes on purpose (the Bellway arrival hides P1,
+		// PlayerTwoSpawner; the bell ride hides P2, BellRider; a cocoon hides the downed hero).
 		if (!h.controlReqlinquished && h.acceptingInput)
 		{
 			w.Hold = null;
 			w.HungFor = 0f;
 			w.Locked = false;
-			if (w.Mr != null && !w.Mr.enabled && !BellRider.Hides(w.Mr))
+			if (w.Mr != null && !w.Mr.enabled && !BellRider.Hides(w.Mr) && (w.EnemyHid || Time.unscaledTime - w.EnemyHeldAt < ReshowWindow))
 			{
 				w.HiddenFor += dt;
 				if (w.HiddenFor >= HiddenSeconds)
@@ -350,6 +398,17 @@ internal static class GrabGuard
 			w.HungFor = 0f;
 			w.Locked = false;
 			return; // input ignored but control not taken (recoil, a dash): not a hold
+		}
+		// P2 held by the co-op mod on purpose. (P1 starts the cutscene follow herself just by losing control, so for
+		// P1 it is no reason to wait.)
+		if (isP2 && ModHoldsP2(h) != null)
+		{
+			w.HungFor = 0f;
+			if (w.Hold != null)
+			{
+				w.Hold.GoneFor = 0f;
+			}
+			return;
 		}
 		if (w.Locked)
 		{
@@ -381,17 +440,20 @@ internal static class GrabGuard
 					hold.GoneFor = 0f;
 				}
 			}
-			if (gone != null && (hold.Enemy || !moved))
+			// 1 s only when she looks grabbed (hidden, hanging in the air with no gravity, or hanging under the holder);
+			// otherwise (a boss's death or phase-change scene that took her control) 5 s and standing still.
+			bool grabbed = hold.Enemy && ((w.Mr != null && !w.Mr.enabled) || (!h.cState.onGround && w.Rb != null && w.Rb.gravityScale <= Mathf.Epsilon)
+				|| (hold.Go != null && h.transform.parent != null && h.transform.IsChildOf(hold.Go.transform)));
+			if (gone != null && (grabbed || !moved))
 			{
 				hold.GoneFor += dt;
-				if (hold.GoneFor >= (hold.Enemy ? GoneSeconds : SceneHolderGoneSeconds))
+				if (hold.GoneFor >= (grabbed ? GoneSeconds : SceneHolderGoneSeconds))
 				{
-					bool ok = Release(w, h, out string r);
-					Plugin.Log.LogInfo($"[Grab guard] {who} was held by '{hold.Name}' (FSM '{hold.FsmName}', state '{hold.State}'), which {gone}: "
-						+ (ok ? $"released ({r})" : $"not released, her control is locked (HeroLockStates.ControlLocked) ({r})"));
+					Outcome o = Release(w, h, false, out string r);
+					Plugin.Log.LogInfo($"[Grab guard] {who} was held by '{hold.Name}' (FSM '{hold.FsmName}', state '{hold.State}'), which {gone}: {Says(o)} ({r})");
 					w.Hold = null;
 					w.HungFor = 0f;
-					w.Locked = !ok;
+					w.Locked = o == Outcome.Locked;
 					return;
 				}
 			}
@@ -436,13 +498,12 @@ internal static class GrabGuard
 			w.HungFor = limit * 0.5f; // look again in a while, not every frame
 			return;
 		}
-		bool released = Release(w, h, out string res);
+		Outcome res = Release(w, h, true, out string text);
 		Plugin.Log.LogInfo($"[Grab guard] {who} hung in place for {limit:0}s with no control ({(air ? "in the air, no gravity" : "on the ground, neither hero in control")}"
-			+ $"{(hold != null ? $", last taken by '{hold.Name}' (FSM '{hold.FsmName}', state '{hold.State}')" : "")}{(OutOfRoom.CutsceneFollow() ? ", during the mod's cutscene follow" : "")}): "
-			+ (released ? $"released ({res})" : $"not released, her control is locked (HeroLockStates.ControlLocked) ({res})"));
+			+ $"{(hold != null ? $", last taken by '{hold.Name}' (FSM '{hold.FsmName}', state '{hold.State}')" : "")}{(OutOfRoom.CutsceneFollow() ? ", during the mod's cutscene follow" : "")}): {Says(res)} ({text})");
 		w.Hold = null;
 		w.HungFor = 0f;
-		w.Locked = !released;
+		w.Locked = res == Outcome.Locked;
 	}
 
 	private static bool DeadOrOff(HealthManager hm) => hm != null && (hm.GetIsDead() || !hm.gameObject.activeInHierarchy);
@@ -501,7 +562,9 @@ internal static class GrabGuard
 		{
 			bool p2Window = grabWindowHolds(hold.Fsm);
 			MultiHitSequence.Seq seq = MultiHitSequence.Find(hold.Go);
-			if (seq != null && seq.Owner != null && !ReferenceEquals(seq.Owner, h) && !(isP2 && p2Window))
+			// Only a sequence that began before (or as) it took her control, and never while she hangs under it.
+			if (seq != null && seq.Owner != null && !ReferenceEquals(seq.Owner, h) && !(isP2 && p2Window)
+				&& seq.Started <= hold.At && !h.transform.IsChildOf(hold.Go.transform))
 			{
 				hold.Split = true;
 			}
@@ -543,6 +606,14 @@ internal static class GrabGuard
 		{
 			return "an item/skill message waits for a button"; // UIMsgProxy.SetIsInMsg, until the skip button
 		}
+		if (GenericMessageCanvas.IsActive)
+		{
+			return "a message waits for OK";
+		}
+		if (ShopOpen())
+		{
+			return "shop menu";
+		}
 		if (DialogueOpen())
 		{
 			return "dialogue";
@@ -557,6 +628,32 @@ internal static class GrabGuard
 			}
 		}
 		return null;
+	}
+
+	private static Func<object> spawnedShop;
+	private static bool shopLooked;
+
+	// A shop menu is spawned and showing (ShopOwnerBase._spawnedShop, private static; destroyed when the shop closes).
+	private static bool ShopOpen()
+	{
+		if (!shopLooked)
+		{
+			shopLooked = true;
+			try
+			{
+				FieldInfo f = AccessTools.Field(typeof(ShopOwnerBase), "_spawnedShop");
+				if (f != null)
+				{
+					spawnedShop = () => f.GetValue(null);
+				}
+			}
+			catch (Exception e)
+			{
+				Plugin.Log.LogWarning("[Grab guard] ShopOwnerBase._spawnedShop not found, shops not checked: " + e.Message);
+			}
+		}
+		Component shop = spawnedShop != null ? spawnedShop() as Component : null;
+		return shop != null && shop.gameObject.activeInHierarchy;
 	}
 
 	private static bool DialogueOpen()
@@ -588,28 +685,42 @@ internal static class GrabGuard
 		return $"relinquished {h.controlReqlinquished}, input {h.acceptingInput}, gravity {(w.Rb != null ? w.Rb.gravityScale : -1f):0.##}, visible {(w.Mr != null && w.Mr.enabled)}";
 	}
 
-	// What the manual unstick does (SlideFix.Release), plus the body shown again and unhooked from a dead holder.
-	// False (and nothing else touched) if RegainControl was refused: her control is locked (HeroLockStates.ControlLocked).
-	private static bool Release(Watch w, HeroController h, out string text)
+	private enum Outcome { Released, Locked, Failed }
+
+	private static string Says(Outcome o) => o == Outcome.Released ? "released"
+		: o == Outcome.Locked ? "not released, her control is locked (HeroLockStates.ControlLocked); left untouched"
+		: "release failed (see the warning above)";
+
+	// What the manual unstick does (SlideFix.Release), plus the body shown again and unhooked from a dead holder (with
+	// anyEnemyParent, from any enemy, alive too). Nothing is touched while her control is locked: RegainControl would
+	// queue an unlock request that RemoveLockStates later answers with a RegainControl of its own.
+	private static Outcome Release(Watch w, HeroController h, bool anyEnemyParent, out string text)
 	{
 		string before = State(w, h);
+		if (h.IsBlocked(GlobalEnums.HeroLockStates.ControlLocked))
+		{
+			text = before;
+			return Outcome.Locked;
+		}
 		InteractableBase blocking = InteractManager.BlockingInteractable;
-		bool ok = false;
+		Outcome o = Outcome.Failed;
 		try
 		{
-			if (h.transform.parent != null && DeadParent(w, h) != null)
+			Transform parent = h.transform.parent;
+			if (parent != null && (DeadParent(w, h) != null || (anyEnemyParent && parent.GetComponentInParent<HealthManager>(true) != null)))
 			{
 				Unparent(h);
 			}
-			Coop.RunAs(h, () => h.RegainControl());
-			ok = !h.controlReqlinquished;
-			if (ok)
+			Coop.RunAs(h, () =>
 			{
-				Coop.RunAs(h, () =>
-				{
-					h.StartAnimationControl();
-					h.AffectedByGravity(true);
-				});
+				h.RegainControl();
+				h.StartAnimationControl();
+				h.AffectedByGravity(true);
+			});
+			o = h.controlReqlinquished ? Outcome.Failed : Outcome.Released;
+			if (o == Outcome.Failed)
+			{
+				Plugin.Log.LogWarning("[Grab guard] RegainControl left the hero without control (not locked)");
 			}
 		}
 		catch (Exception e)
@@ -625,12 +736,12 @@ internal static class GrabGuard
 				InteractManager.BlockingInteractable = blocking;
 			}
 		}
-		if (ok && w.Mr != null && !w.Mr.enabled)
+		if (o == Outcome.Released && w.Mr != null && !w.Mr.enabled)
 		{
 			w.Mr.enabled = true;
 		}
 		text = before + " -> " + State(w, h);
-		return ok;
+		return o;
 	}
 }
 
@@ -644,6 +755,12 @@ internal static class GrabGuardRelinquishPatch
 	}
 
 	private static void Postfix(HeroController __instance) => GrabGuard.OnRelinquish(__instance);
+}
+
+[HarmonyPatch(typeof(HutongGames.PlayMaker.Actions.SetMeshRenderer), nameof(HutongGames.PlayMaker.Actions.SetMeshRenderer.OnEnter))]
+internal static class GrabGuardHidePatch
+{
+	private static void Postfix(HutongGames.PlayMaker.Actions.SetMeshRenderer __instance) => GrabGuard.OnSetMeshRenderer(__instance);
 }
 
 [HarmonyPatch(typeof(HeroController), nameof(HeroController.RegainControl), new[] { typeof(bool) })]
@@ -660,7 +777,7 @@ internal static class HeldCocoon
 
 	internal static bool On => Enabled != null && Enabled.Value;
 
-	// A lethal hit calls RegainControl just before Die, so "held" is: no control now or within this many seconds.
+	// "Held" is: an enemy holds her now or did within this many seconds (a lethal hit's RegainControl ends it just before Die).
 	private const float HeldWindow = 1f;
 
 	private static bool p1Held, p2Held;
@@ -680,7 +797,7 @@ internal static class HeldCocoon
 		bool held = false;
 		try
 		{
-			held = On && h != null && GrabGuard.SinceRelinquished(h) <= HeldWindow && Airborne(h);
+			held = On && h != null && GrabGuard.SinceEnemyHold(h) <= HeldWindow && Airborne(h);
 		}
 		catch (Exception e)
 		{

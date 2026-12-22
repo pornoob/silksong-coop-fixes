@@ -614,7 +614,26 @@ internal static class P1CocoonPatch
 		return AccessTools.Method(t, "PlaceCocoon");
 	}
 
+	private static bool warned;
+
 	private static void Prefix()
+	{
+		try
+		{
+			Place();
+		}
+		catch (Exception e)
+		{
+			// restore stays as set: the Finalizer puts back whatever was saved before the throw.
+			if (!warned)
+			{
+				warned = true;
+				Plugin.Log.LogWarning("[Hazard fix] P1's cocoon spot override failed, the mod's spot stays: " + (e.InnerException ?? e).Message);
+			}
+		}
+	}
+
+	private static void Place()
 	{
 		if (HeldCocoon.Take(false, out Vector3 foot, out Vector3 died))
 		{
@@ -667,7 +686,26 @@ internal static class P2CocoonPatch
 		return AccessTools.Method(t, "PlaceCocoon");
 	}
 
+	private static bool warned;
+
 	private static void Prefix()
+	{
+		try
+		{
+			Place();
+		}
+		catch (Exception e)
+		{
+			// restore stays as set: the Finalizer puts back whatever was saved before the throw.
+			if (!warned)
+			{
+				warned = true;
+				Plugin.Log.LogWarning("[Hazard fix] P2's cocoon spot override failed, the mod's spot stays: " + (e.InnerException ?? e).Message);
+			}
+		}
+	}
+
+	private static void Place()
 	{
 		if (HeldCocoon.Take(true, out Vector3 foot, out Vector3 died))
 		{
