@@ -84,6 +84,7 @@ public class Plugin : BaseUnityPlugin
 		P2DeathTint.Enabled = Config.Bind("Fixes", "P2DeathEffectTint", true, "When P2 dies on spikes, acid, lava and other hazards, the game's death effect (a separate Hornet drawing) gets P2's colours too, and P1's colours back when the pooled effect is used for P1. Off: the effect shows P1's red for P2.");
 		SlideFix.Enabled = Config.Bind("Fixes", "SlideOnePlayer", true, "Snow slides, safety guard: a slide carries one hero and is never handed to the other mid-slide; the slides themselves serve P1 (while P1 is up they ignore P2's body, unless SlideP2Own gives P2 her own), the mod's cutscene follow doesn't pull P2 to P1 while P1 slides, and the mod's stuck watchdog doesn't free P2 while she slides. Off: game and mod behaviour (P2 reaching P1's slide could leave both players stuck without control); SlideP2Own is then off too.");
 		SlideFix.P2Own = Config.Bind("Fixes", "SlideP2Own", true, "Snow slides: P2 slides on her own, with her pad steering and jumping off, also on the same slide as P1 at the same time (each slide gets an invisible copy that serves only P2, in P2's context). Interrupts from one player don't end the other's slide, and the game's slide checks (wall jump, mantle, float) answer per player. Needs SlideOnePlayer. Off: P2 walks over slides while P1 is up.");
+		ToolModeP2.Enabled = Config.Bind("Fixes", "OwnToolModeForP2", true, "Tools with modes (the electric tool transformed with X in the inventory, and the like) keep a separate mode for P2, saved with P2's build for each save slot; needs the mod's P2OwnBuild and applies at game start (needs a restart). Off: one mode shared by both players, as in the game.");
 		TestBot.Mode = Config.Bind("Debug", "TestBot", BotMode.Off, "Debug only. A simple bot plays P2 through a fake pad: Follow walks after P1 and attacks nearby enemies; StayOnEnemy walks onto the nearest enemy and stands there without attacking. P2's real pad is ignored while this is on.");
 		TestBot.ToggleKey = Config.Bind("Debug", "TestBotKey", KeyCode.None, "Key that switches the test bot between Off and Follow (None = no key). It writes SilksongCoopFixes.testbot.txt, so the choice survives a restart.");
 		GcGuard = Config.Bind("Debug", "GcGuard", true, "If the game's own collector gets stuck (heap far above its threshold and no collection for a while), force a collection, so the heap can't balloon by gigabytes.");
@@ -111,6 +112,7 @@ public class Plugin : BaseUnityPlugin
 			}
 		}
 		ModPatchRescue.Apply(harmony);
+		ToolModeP2.Install(harmony);
 		AllocDiag.Init();
 	}
 

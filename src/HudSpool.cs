@@ -571,7 +571,9 @@ internal static class HudSpool
 	// (every tool slot, every frame), cache hit or not.
 	private static ToolItem ToolWithIcon(Sprite icon)
 	{
-		return ToolItemManager.GetAllTools().FirstOrDefault(x => x != null && x.HudSpriteBase == icon);
+		// A tool with modes shows P2's mode on P2's HUD (ToolModeP2), while HudSpriteBase here gives P1's.
+		// The fallback returns null at once unless ToolModeP2 is on and bound, so with it off nothing changes.
+		return ToolItemManager.GetAllTools().FirstOrDefault(x => x != null && x.HudSpriteBase == icon) ?? ToolModeP2.ToolWithStateSprite(icon);
 	}
 
 	// Same rules as RadialHudIcon/ToolHudIcon. A tool: ring in its type colour, filled by uses left / storage.
