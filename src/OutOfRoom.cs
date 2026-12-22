@@ -268,9 +268,54 @@ internal static class OutOfRoom
 		return InRoom(p, 0f) && !Outside(p) && SafeSpot.Danger(p) == null && !UnderSand(p) && !HitFixPatch.InSand(o);
 	}
 
+	private static Func<bool> cocoonActive, cocoonForP1, cocoonHere;
+	private static Func<Vector3> cocoonPos;
+	private static bool cocoonLooked;
+
+	// The cocoon of the player who is NOT being moved, if it stands in this room.
+	private static bool OthersCocoon(bool movingP2, out Vector3 at)
+	{
+		at = default;
+		try
+		{
+			if (!cocoonLooked)
+			{
+				cocoonLooked = true;
+				Type cc = AccessTools.TypeByName("SilksongCoop.CoopCocoon");
+				if (cc != null)
+				{
+					var a = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(cc, "Active"));
+					var f = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(cc, "ForP1"));
+					var h = AccessTools.MethodDelegate<Func<bool>>(AccessTools.PropertyGetter(cc, "InThisRoom"));
+					var pos = AccessTools.MethodDelegate<Func<Vector3>>(AccessTools.PropertyGetter(cc, "StandPos"));
+					cocoonActive = a; cocoonForP1 = f; cocoonHere = h; cocoonPos = pos;
+				}
+			}
+			if (cocoonPos == null || !cocoonActive() || !cocoonHere() || cocoonForP1() != movingP2)
+			{
+				return false; // moving P2 -> P1's cocoon; moving P1 -> P2's
+			}
+			at = cocoonPos();
+			return true;
+		}
+		catch (Exception e)
+		{
+			cocoonPos = null;
+			Plugin.Log.LogWarning("[Command] the mod's cocoon not readable, bring goes to a safe footing: " + e.Message);
+			return false;
+		}
+	}
+
 	// Where to put h: preferOther first tries next to the other hero (the "bring" commands), else the last safe footing.
 	private static bool Target(HeroController h, HeroController other, bool isP2, bool preferOther, out Vector3 to, out string which)
 	{
+		// The "bring" commands with the other player down: next to her cocoon, to free her (it may sit where the
+		// one still up cannot walk to, e.g. where a ceiling grabber dropped her).
+		if (preferOther && OthersCocoon(isP2, out to))
+		{
+			which = isP2 ? "next to P1's cocoon" : "next to P2's cocoon";
+			return true;
+		}
 		bool otherOk = OtherOnGround(other, !isP2);
 		if (preferOther && otherOk)
 		{
