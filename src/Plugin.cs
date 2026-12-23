@@ -80,6 +80,7 @@ public class Plugin : BaseUnityPlugin
 		LiftStickFix.CageWait = Config.Bind("Fixes", "CageLiftWaitSeconds", 3f, "Small cage lifts wait this many seconds for the other player after one steps in: they leave at once when both are inside, and with whoever is inside when the time is up. Stepping out cancels. 0 = as in the game (leave the instant P1 steps in; P2 alone never moves them). Needs LiftCarriesP2.");
 		LiftStickFix.CageTakesP2 = Config.Bind("Fixes", "CageLiftTakesP2", true, "Small cage lifts (they shut their doors as soon as P1 steps in): if P2 is right behind (within 6 units across, 2 up/down) she is set down inside next to P1 and rides along. Needs LiftCarriesP2. Off: the door closes on P2 and the mod brings her later.");
 		FrostFix.Enabled = Config.Bind("Fixes", "FrostPerPlayer", true, "In the cold peaks each player is warmed only by the heat lamps she stands in. Off: P2 shares P1's warmth (P2 freezes in a lamp while P1 is away, and is warm anywhere while P1 is in one).");
+		InkFix.Enabled = Config.Bind("Fixes", "InkEndsForBoth", true, "The ink status (Sea of Sorrow) runs on one timer that only remembers the last hero inked: when both get inked, the first one stays black and dripping for good. On: the timer ends the ink on every inked hero, and a hero left black with no ink timer running is cleared ([Ink] in the log).");
 		StandInTint.Enabled = Config.Bind("Fixes", "P2KeepsColour", true, "When a scene sequence hides a hero's body and draws its own Hornet in her place (the crest shrines' 'Crest Get Hornet' that stabs and binds the crest), that Hornet gets the colours the hidden hero has at that moment: P2's blue when P2 pressed the shrine and the mod swapped the two players. Off: that Hornet is always red.");
 		P2DeathTint.Enabled = Config.Bind("Fixes", "P2DeathEffectTint", true, "When P2 dies on spikes, acid, lava and other hazards, the game's death effect (a separate Hornet drawing) gets P2's colours too, and P1's colours back when the pooled effect is used for P1. Off: the effect shows P1's red for P2.");
 		SlideFix.Enabled = Config.Bind("Fixes", "SlideOnePlayer", true, "Snow slides, safety guard: a slide carries one hero and is never handed to the other mid-slide; the slides themselves serve P1 (while P1 is up they ignore P2's body, unless SlideP2Own gives P2 her own), the mod's cutscene follow doesn't pull P2 to P1 while P1 slides, and the mod's stuck watchdog doesn't free P2 while she slides. Off: game and mod behaviour (P2 reaching P1's slide could leave both players stuck without control); SlideP2Own is then off too.");
@@ -225,6 +226,7 @@ public class Plugin : BaseUnityPlugin
 		Run("Worm copies", WormContextPatch.Tick);
 		Run("Hit-stop", P2HitStopFix.Tick);
 		Run("Cog unfreeze", CogUnfreeze.Tick);
+		Run("Ink", InkFix.Tick);
 		Run("Blackout", BlackoutFix.Tick);
 		Run("Vignette fix", VignetteFix.Tick);
 		Run("Dark diag", DarkDiag.Tick);
