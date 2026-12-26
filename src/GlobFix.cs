@@ -33,7 +33,7 @@ internal static class GlobFix
 		public string Name;
 		public bool P2;
 		public float Time;
-		public bool OtherLogged, HoldLogged, PullLogged;
+		public bool OtherLogged, HoldLogged, PullLogged, DropLogged;
 	}
 
 	private static readonly List<Claim> claims = new List<Claim>();
@@ -314,6 +314,68 @@ internal static class GlobFix
 		}
 	}
 
+	// Prefix of Fsm.ProcessEvent: true drops the event. The glob's FSM assumes one hero: a new gooping sends REGOOPED
+	// (the older glob recycles itself with no release) and FSM CANCEL (it bursts out) to every glob. With two heroes
+	// the other player's glob must not get them: it would vanish leaving its hero hidden and without control, or
+	// burst out in the sender's context and release the wrong hero. Only does work while a glob holds someone.
+	internal static bool DropEvent(Fsm fsm, FsmEvent ev)
+	{
+		if (claims.Count == 0 || ev == null || !On)
+		{
+			return false;
+		}
+		Claim c = Live(fsm);
+		if (c == null)
+		{
+			return false;
+		}
+		string n = ev.Name;
+		if (n != "REGOOPED" && n != "FSM CANCEL" && n != "HERO DAMAGED")
+		{
+			return false;
+		}
+		// The context here is still the sender's (this prefix runs first): a glob only hears its own player's side.
+		// P1's hits or cancels must not free P2, and anything from P2's side would release P2 instead of P1.
+		bool fromP2 = Coop.InP2();
+		if (fromP2 == c.P2)
+		{
+			return false;
+		}
+		string from = fromP2 ? "P2's side" : "P1's side";
+		if (!c.DropLogged)
+		{
+			c.DropLogged = true;
+			Plugin.Log.LogInfo($"[Trap] '{c.Name}' holding {P(c.P2)}: '{n}' from {from} dropped (state '{fsm.ActiveStateName}'); each player stays in her own glob");
+		}
+		return true;
+	}
+
+	// For HeroActionCache: true when fsm is a trap; p2 says whose it is (its claim, or the current context if unclaimed).
+	internal static bool TrapOwner(Fsm fsm, out bool p2)
+	{
+		p2 = false;
+		if (!On || !IsTrap(fsm))
+		{
+			return false;
+		}
+		Claim c = Live(fsm);
+		p2 = c != null ? c.P2 : Coop.InP2();
+		return true;
+	}
+
+	// The claim of a glob, without the stale check's side effects. No allocations.
+	private static Claim Live(Fsm fsm)
+	{
+		for (int i = 0; i < claims.Count; i++)
+		{
+			if (claims[i].Fsm == fsm)
+			{
+				return claims[i];
+			}
+		}
+		return null;
+	}
+
 	// Called from the mod's CoopEventPull.TryPull: true when the FSM taking P1's control is a trap.
 	internal static bool BlockPull()
 	{
@@ -550,6 +612,14 @@ internal static class GlobContextPatch
 		}
 		return __exception;
 	}
+}
+
+// Events that one player's side sends must not end the other player's glob (see GlobFix.DropEvent).
+[HarmonyPatch(typeof(Fsm), "ProcessEvent")]
+internal static class GlobEventPatch
+{
+	[HarmonyPriority(Priority.First)]
+	private static bool Prefix(Fsm __instance, FsmEvent fsmEvent) => !GlobFix.DropEvent(__instance, fsmEvent);
 }
 
 [HarmonyPatch(typeof(PlayMakerFSM), "OnDisable")]
