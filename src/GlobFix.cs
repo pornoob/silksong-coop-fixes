@@ -22,6 +22,9 @@ internal static class GlobFix
 	private static readonly string[][] Traps =
 	{
 		new[] { "Slab Fly Glob", "Control" },
+		// Bay_02 (DLC), spat by 'Bay Gull Large': 'Hero Caught' -> 'Release Hero' with a 2-damage burst, all through
+		// HeroController.instance; same child 'Hero Detector' proxy. P2's touch used to pull P1 into it.
+		new[] { "Bay Gull Glob", "Control" },
 	};
 
 	// A glob shouldn't live this long; an older claim is treated as stale (e.g. pooled object reused without OnDisable).
