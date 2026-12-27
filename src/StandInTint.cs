@@ -161,7 +161,7 @@ internal static class StandInTint
 		}
 	}
 
-	private static bool LooksLikeHornet(tk2dSprite s)
+	internal static bool LooksLikeHornet(tk2dSprite s)
 	{
 		if (s.name.IndexOf("Hornet", StringComparison.OrdinalIgnoreCase) >= 0 && s.GetComponent<tk2dSpriteAnimator>() != null)
 		{

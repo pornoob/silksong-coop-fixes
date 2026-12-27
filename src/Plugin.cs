@@ -84,6 +84,7 @@ public class Plugin : BaseUnityPlugin
 		UpdraftFix.Enabled = Config.Bind("Fixes", "P1UpdraftStateEnds", true, "P1 stops being treated as inside an updraft (gliding/floating) once her body is out of every updraft of the room. The count got stuck when she died to a hazard inside one and came back next to P2.");
 		CogStay.Enabled = Config.Bind("Fixes", "CogHitsP2Inside", true, "Spinning cog blades only look at the moment a hero enters them. When the game misses that moment for P2 she can stand inside the blade unhurt. On: if P2's hit box stays inside a cog with no touch from the game, the game's own touch is run again ([Cog stay] in the log).");
 		InkFix.Enabled = Config.Bind("Fixes", "InkEndsForBoth", true, "The ink status (Sea of Sorrow) runs on one timer that only remembers the last hero inked: when both get inked, the first one stays black and dripping for good. On: the timer ends the ink on every inked hero, and a hero left black with no ink timer running is cleared ([Ink] in the log).");
+		P2OwnTint.Enabled = Config.Bind("Fixes", "P2KeepsColourOnOwnSprites", true, "Hornet sprites drawn from P2's own objects (e.g. while fishing with the Linecaster) get P2's colours too. Off: only P2's main body is recoloured.");
 		StandInTint.Enabled = Config.Bind("Fixes", "P2KeepsColour", true, "When a scene sequence hides a hero's body and draws its own Hornet in her place (the crest shrines' 'Crest Get Hornet' that stabs and binds the crest), that Hornet gets the colours the hidden hero has at that moment: P2's blue when P2 pressed the shrine and the mod swapped the two players. Off: that Hornet is always red.");
 		P2DeathTint.Enabled = Config.Bind("Fixes", "P2DeathEffectTint", true, "When P2 dies on spikes, acid, lava and other hazards, the game's death effect (a separate Hornet drawing) gets P2's colours too, and P1's colours back when the pooled effect is used for P1. Off: the effect shows P1's red for P2.");
 		SlideFix.Enabled = Config.Bind("Fixes", "SlideOnePlayer", true, "Snow slides, safety guard: a slide carries one hero and is never handed to the other mid-slide; the slides themselves serve P1 (while P1 is up they ignore P2's body, unless SlideP2Own gives P2 her own), the mod's cutscene follow doesn't pull P2 to P1 while P1 slides, and the mod's stuck watchdog doesn't free P2 while she slides. Off: game and mod behaviour (P2 reaching P1's slide could leave both players stuck without control); SlideP2Own is then off too.");
@@ -141,6 +142,7 @@ public class Plugin : BaseUnityPlugin
 		Run("P2 light", P2Light.LateTick);
 		Run("Inverse mask", InverseMaskFix.LateTick);
 		Run("Stand-in tint", StandInTint.LateTick);
+		Run("P2 own tint", P2OwnTint.LateTick);
 		Run("Hero trace", HeroTrace.LateTick);
 	}
 
