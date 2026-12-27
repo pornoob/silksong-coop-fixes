@@ -17,12 +17,15 @@ internal static class P2OwnTint
 
 	private static readonly List<tk2dSprite> found = new List<tk2dSprite>();
 	private static readonly HashSet<string> logged = new HashSet<string>();
+	// Sprites already dealt with (painted, already shifted, or seen active and not Hornet): not looked at again.
+	private static readonly HashSet<int> done = new HashSet<int>();
 	private static float next;
 	private static HeroController owner;
 	private static tk2dSprite root;
 	private static Renderer rootRenderer;
 	private static Material lastBody;
 	private static bool lastShown;
+	private static int ticks;
 
 	internal static void LateTick()
 	{
@@ -42,6 +45,7 @@ internal static class P2OwnTint
 			root = p2.GetComponent<tk2dSprite>();
 			rootRenderer = p2.GetComponent<Renderer>();
 			lastBody = null;
+			done.Clear();
 		}
 		bool on = P2DeathTint.HeroColours(true, out float shift);
 		Body(on);
@@ -49,16 +53,40 @@ internal static class P2OwnTint
 		{
 			return; // colours swapped or recolour off: nothing to add, and nothing painted is taken back
 		}
+		// Inactive sprites too: the Hornet drawn while fishing ('Tool Effects/Tool Hornet') is painted before it is
+		// first shown, instead of up to 0.2 s after (P2 was seen red at the start of her first cast).
+		// Inactive ones are only looked at on the first pass and then every 2 s (the name test allocates).
+		bool deep = done.Count == 0 || ++ticks % 10 == 0;
 		found.Clear();
-		p2.GetComponentsInChildren(false, found);
+		p2.GetComponentsInChildren(true, found);
 		for (int i = 0; i < found.Count; i++)
 		{
 			tk2dSprite s = found[i];
-			// A sprite that already has a hue shift (P2's, or the game's own such as the poison tint) is left alone.
-			if (s == null || s == root || s.HasKeyword("CAN_HUESHIFT") || !StandInTint.LooksLikeHornet(s))
+			if (s == null || s == root)
 			{
 				continue;
 			}
+			int id = s.GetInstanceID();
+			if (done.Contains(id) || (!deep && !s.gameObject.activeInHierarchy))
+			{
+				continue;
+			}
+			// A sprite that already has a hue shift (P2's, or the game's own such as the poison tint) is left alone.
+			if (s.HasKeyword("CAN_HUESHIFT"))
+			{
+				done.Add(id);
+				continue;
+			}
+			if (!StandInTint.LooksLikeHornet(s))
+			{
+				// An inactive sprite may not have its material yet: looked at again until it has been seen active.
+				if (s.gameObject.activeInHierarchy)
+				{
+					done.Add(id);
+				}
+				continue;
+			}
+			done.Add(id);
 			P2DeathTint.Paint(s, on, shift);
 			if (logged.Count < 60 && logged.Add("child " + s.name + (on ? " on" : " off")))
 			{
@@ -73,8 +101,12 @@ internal static class P2OwnTint
 	private static void Body(bool on)
 	{
 		Material m = rootRenderer != null ? rootRenderer.sharedMaterial : null;
+		if (m == null)
+		{
+			return;
+		}
 		bool shown = rootRenderer.enabled;
-		if (m == null || (m == lastBody && shown == lastShown))
+		if (m == lastBody && shown == lastShown)
 		{
 			return;
 		}
