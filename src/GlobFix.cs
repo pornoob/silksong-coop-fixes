@@ -676,7 +676,7 @@ internal static class GlobFix
 		}
 	}
 
-	private static void AppendFields(StringBuilder sb, FsmStateAction a)
+	internal static void AppendFields(StringBuilder sb, FsmStateAction a)
 	{
 		int n = 0;
 		foreach (FieldInfo f in a.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public))
