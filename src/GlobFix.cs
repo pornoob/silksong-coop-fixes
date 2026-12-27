@@ -27,6 +27,8 @@ internal static class GlobFix
 		public float Life;
 		// The trap hears its detector through the PlayMaker *stay* proxy (every physics step while a hero is inside).
 		public bool Stay;
+		// Not something that holds P2 (the lure she casts): P2Held doesn't count it.
+		public bool NotHeld;
 	}
 
 	private static readonly Kind[] Traps =
@@ -471,6 +473,53 @@ internal static class GlobFix
 
 	internal static bool AnyClaims => claims.Count > 0;
 
+	// For FishingFix: an object P2 made (her Linecaster lure) runs its FSM in P2 context until it is disabled.
+	private static readonly Kind OwnObject = new Kind { Prefix = "", FsmName = "", Life = 3600f, NotHeld = true };
+
+	internal static bool ClaimForP2(Fsm fsm, string name)
+	{
+		if (fsm == null || Live(fsm) != null)
+		{
+			return false;
+		}
+		claims.Add(new Claim { Fsm = fsm, Kind = OwnObject, Name = name, P2 = true, Time = Time.time });
+		P2Claims++;
+		return true;
+	}
+
+	internal static void DumpFsm(Fsm fsm, string name) => Dump(fsm, name);
+
+	internal static void ReleaseOwn(string why)
+	{
+		for (int i = claims.Count - 1; i >= 0; i--)
+		{
+			if (claims[i].Kind == OwnObject)
+			{
+				Remove(i, why);
+			}
+		}
+	}
+
+	// FSMs of a Linecaster lure (pooled, used by either player): for HeroActionCache they act on whoever is casting.
+	private static readonly Dictionary<Fsm, bool> lureFsms = new Dictionary<Fsm, bool>();
+
+	private static bool IsLure(Fsm fsm)
+	{
+		if (!lureFsms.TryGetValue(fsm, out bool lure))
+		{
+			for (Transform t = fsm.GameObject != null ? fsm.GameObject.transform : null; t != null && !lure; t = t.parent)
+			{
+				lure = t.name.StartsWith("Linecaster Lure", StringComparison.Ordinal);
+			}
+			if (lureFsms.Count > 512)
+			{
+				lureFsms.Clear();
+			}
+			lureFsms[fsm] = lure;
+		}
+		return lure;
+	}
+
 	// Prefix of Fsm.ProcessEvent: true drops the event. The glob's FSM assumes one hero: a new gooping sends REGOOPED
 	// (the older glob recycles itself with no release) and FSM CANCEL (it bursts out) to every glob. With two heroes
 	// the other player's glob must not get them: it would vanish leaving its hero hidden and without control, or
@@ -511,11 +560,22 @@ internal static class GlobFix
 	internal static bool TrapOwner(Fsm fsm, out bool p2)
 	{
 		p2 = false;
+		Claim c = Live(fsm);
+		if (c != null && c.Kind == OwnObject)
+		{
+			p2 = c.P2;
+			return true;
+		}
+		if (fsm != null && IsLure(fsm))
+		{
+			// Unclaimed lure: P1's cast (or P2's first frame, in her context).
+			p2 = Coop.InP2();
+			return true;
+		}
 		if (!On || !IsTrap(fsm))
 		{
 			return false;
 		}
-		Claim c = Live(fsm);
 		p2 = c != null ? c.P2 : Coop.InP2();
 		return true;
 	}
@@ -579,7 +639,7 @@ internal static class GlobFix
 		for (int i = 0; i < claims.Count; i++)
 		{
 			Claim c = claims[i];
-			if (!c.P2 || now - c.Time > c.Kind.Life)
+			if (!c.P2 || c.Kind.NotHeld || now - c.Time > c.Kind.Life)
 			{
 				continue;
 			}

@@ -29,7 +29,7 @@ internal static class FishingDiag
 	private static bool dumped;
 	private static int logs;
 
-	private static bool Fishy(string s)
+	internal static bool Fishy(string s)
 	{
 		return s != null && (s.IndexOf("Caster", StringComparison.OrdinalIgnoreCase) >= 0 || s.IndexOf("Linecast", StringComparison.OrdinalIgnoreCase) >= 0
 			|| s.IndexOf("Reel", StringComparison.OrdinalIgnoreCase) >= 0 || s.IndexOf("Fishing", StringComparison.OrdinalIgnoreCase) >= 0);
