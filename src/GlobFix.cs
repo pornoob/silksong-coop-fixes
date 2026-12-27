@@ -503,7 +503,7 @@ internal static class GlobFix
 	// FSMs of a Linecaster lure (pooled, used by either player): for HeroActionCache they act on whoever is casting.
 	private static readonly Dictionary<Fsm, bool> lureFsms = new Dictionary<Fsm, bool>();
 
-	private static bool IsLure(Fsm fsm)
+	internal static bool IsLure(Fsm fsm)
 	{
 		if (!lureFsms.TryGetValue(fsm, out bool lure))
 		{
@@ -511,7 +511,7 @@ internal static class GlobFix
 			{
 				lure = t.name.StartsWith("Linecaster Lure", StringComparison.Ordinal);
 			}
-			if (lureFsms.Count > 512)
+			if (lureFsms.Count > 8192)
 			{
 				lureFsms.Clear();
 			}

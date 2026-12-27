@@ -6,6 +6,7 @@
 using System;
 using System.Text;
 using BepInEx.Configuration;
+using HarmonyLib;
 using HutongGames.PlayMaker;
 using UnityEngine;
 
@@ -29,6 +30,51 @@ internal static class FishingDiag
 	private static bool dumped;
 	private static int logs;
 
+	// True while a hero is in a fishing state: the EnterState postfix below only works then.
+	internal static bool Watching;
+	private static float watchUntil;
+
+	// Every state the rod (hero 'Tool Attacks') and the lure enter while someone fishes: the per-frame poll above
+	// misses states that last less than a frame (who won the tug, why it ended).
+	internal static void OnEnterState(Fsm fsm, FsmState state)
+	{
+		if (state == null || logs > 1500)
+		{
+			return;
+		}
+		string who = null;
+		if (fsm == watches[0].Fsm)
+		{
+			who = "P1 rod";
+		}
+		else if (fsm == watches[1].Fsm)
+		{
+			who = "P2 rod";
+		}
+		else if (GlobFix.IsLure(fsm))
+		{
+			who = "lure";
+		}
+		if (who == null)
+		{
+			return;
+		}
+		logs++;
+		string ev = fsm.LastTransition != null ? fsm.LastTransition.EventName : "-";
+		string extra = "";
+		if (who == "lure")
+		{
+			string n = state.Name;
+			if (n == "Wait Start" || n == "Hooked" || n == "Attack" || n == "Attack Win" || n == "Hook Fail" || n == "Catch" || n == "Depleted" || n == "No Catch Fail" || n == "Set Reelbug")
+			{
+				FsmVariables v = fsm.Variables;
+				FsmObject bug = v.FindFsmObject("Reelbug");
+				extra = $"; difficulty '{v.FindFsmString("Catch Difficulty")?.Value}', behaviour '{v.FindFsmString("Reelbug Behaviour")?.Value}', nibbles {v.FindFsmInt("Nibbles")?.Value}, attack HP {v.FindFsmInt("Attack HP")?.Value}, attack timeout {v.FindFsmFloat("Attack Timeout")?.Value:0.##}, hooked time {v.FindFsmFloat("Hooked Time")?.Value:0.##}, reelbugs remaining {v.FindFsmInt("Reelbugs Remaining")?.Value}, hooked {v.FindFsmBool("Reelbug Hooked")?.Value}, reelbug '{(bug != null && bug.Value != null ? bug.Value.name : "-")}'";
+			}
+		}
+		Plugin.Log.LogInfo($"[Fishing] {who} enters '{state.Name}' (event '{ev}', context {(Coop.InP2() ? "P2" : "P1")}){extra}; t {Time.time:0.00}");
+	}
+
 	internal static bool Fishy(string s)
 	{
 		return s != null && (s.IndexOf("Caster", StringComparison.OrdinalIgnoreCase) >= 0 || s.IndexOf("Linecast", StringComparison.OrdinalIgnoreCase) >= 0
@@ -37,10 +83,12 @@ internal static class FishingDiag
 
 	internal static void Tick()
 	{
-		if (Enabled == null || !Enabled.Value || logs > 600 || !Coop.Bind())
+		if (Enabled == null || !Enabled.Value || logs > 1500 || !Coop.Bind())
 		{
+			Watching = false;
 			return;
 		}
+		Watching = Time.time < watchUntil;
 		Look(watches[0], Coop.P1Hero(), "P1");
 		if (Coop.P2Exists())
 		{
@@ -91,6 +139,10 @@ internal static class FishingDiag
 			return;
 		}
 		string state = w.Fsm.ActiveStateName;
+		if (Fishy(state))
+		{
+			watchUntil = Time.time + 3f;
+		}
 		if (state != w.Last)
 		{
 			if (Fishy(state) || Fishy(w.Last))
@@ -162,6 +214,26 @@ internal static class FishingDiag
 		catch (Exception e)
 		{
 			Plugin.Log.LogWarning("[Fishing] dump failed: " + e.Message);
+		}
+	}
+}
+
+[HarmonyPatch(typeof(Fsm), "EnterState")]
+internal static class FishingDiagStatePatch
+{
+	private static void Postfix(Fsm __instance, FsmState state)
+	{
+		if (!FishingDiag.Watching)
+		{
+			return;
+		}
+		try
+		{
+			FishingDiag.OnEnterState(__instance, state);
+		}
+		catch (Exception)
+		{
+			// diagnostics must never reach the game's FSM code
 		}
 	}
 }
