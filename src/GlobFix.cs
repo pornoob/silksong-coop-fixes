@@ -19,20 +19,31 @@ internal static class GlobFix
 	internal static ConfigEntry<bool> Enabled;
 
 	// Trap objects: GameObject name prefix + PlayMaker FSM name. Add more traps here.
-	private static readonly string[][] Traps =
+	// Life: a claim older than this is stale (e.g. pooled object reused without OnDisable).
+	// EndState: for traps that stay in the scene after use, the claim ends when the FSM leaves this state.
+	private sealed class Kind
 	{
-		new[] { "Slab Fly Glob", "Control" },
+		public string Prefix, FsmName, EndState;
+		public float Life;
+		// The trap hears its detector through the PlayMaker *stay* proxy (every physics step while a hero is inside).
+		public bool Stay;
+	}
+
+	private static readonly Kind[] Traps =
+	{
+		new Kind { Prefix = "Slab Fly Glob", FsmName = "Control", Life = 30f },
 		// Bay_02 (DLC), spat by 'Bay Gull Large': 'Hero Caught' -> 'Release Hero' with a 2-damage burst, all through
 		// HeroController.instance; same child 'Hero Detector' proxy. P2's touch used to pull P1 into it.
-		new[] { "Bay Gull Glob", "Control" },
+		new Kind { Prefix = "Bay Gull Glob", FsmName = "Control", Life = 30f },
+		// Bay_Fort (DLC) cannons the heroes climb into ('Pirate_Cannon_Cart Variant', 'Pirate_Cannon_Mounted'):
+		// 'Capture Hero' -> 'Fire' -> 'Fire End' (RegainControl), about 2.5 s; the cannon stays in the scene.
+		new Kind { Prefix = "Pirate_Cannon_", FsmName = "cannon_control", EndState = "Fire End", Life = 30f, Stay = true },
 	};
-
-	// A glob shouldn't live this long; an older claim is treated as stale (e.g. pooled object reused without OnDisable).
-	private const float MaxLife = 30f;
 
 	private sealed class Claim
 	{
 		public Fsm Fsm;
+		public Kind Kind;
 		public string Name;
 		public bool P2;
 		public float Time;
@@ -78,16 +89,18 @@ internal static class GlobFix
 	private static string P(bool p2) => p2 ? "P2" : "P1";
 
 	// The one place that says what a trap is.
-	private static bool Matches(string objectName, string fsmName)
+	private static bool Matches(string objectName, string fsmName) => KindOf(objectName, fsmName) != null;
+
+	private static Kind KindOf(string objectName, string fsmName)
 	{
 		for (int i = 0; i < Traps.Length; i++)
 		{
-			if ((fsmName == null || fsmName == Traps[i][1]) && objectName.StartsWith(Traps[i][0], StringComparison.Ordinal))
+			if ((fsmName == null || fsmName == Traps[i].FsmName) && objectName.StartsWith(Traps[i].Prefix, StringComparison.Ordinal))
 			{
-				return true;
+				return Traps[i];
 			}
 		}
-		return false;
+		return null;
 	}
 
 	private static bool IsTrap(Fsm fsm)
@@ -150,11 +163,11 @@ internal static class GlobFix
 			{
 				continue;
 			}
-			if (Time.time - c.Time <= MaxLife)
+			if (Time.time - c.Time <= c.Kind.Life)
 			{
 				return c;
 			}
-			Remove(i, $"stale after {MaxLife:0}s");
+			Remove(i, $"stale after {c.Kind.Life:0}s");
 		}
 		return null;
 	}
@@ -211,6 +224,12 @@ internal static class GlobFix
 		Fsm fsm = TrapOf(proxy);
 		if (fsm == null)
 		{
+			return;
+		}
+		Kind k = fsm.GameObject != null ? KindOf(fsm.GameObject.name, fsm.Name) : null;
+		if (k != null && k.Stay)
+		{
+			// Stay traps are claimed in OnTriggerStay, only when they really take the hero.
 			return;
 		}
 		HeroController p1 = Coop.P1Hero();
@@ -271,9 +290,125 @@ internal static class GlobFix
 		Dump(fsm, name);
 	}
 
+	// Stay traps (cannons). The stay proxy fires every physics step, also while the FSM ignores it, so the claim is
+	// tentative: it is made before the proxy runs (a P2 touch then runs the FSM in P2 context) and kept only if the
+	// FSM changed state during the call (it captured her). pending/pendingState carry it to AfterTriggerStay.
+	private static Claim pending;
+	private static string pendingState;
+	private static float staySkipLog = -100f;
+
+	internal static void OnTriggerStay(Component proxy, Collider2D other, ref bool runOriginal)
+	{
+		pending = null;
+		if (other == null || !On)
+		{
+			return;
+		}
+		int layer = other.gameObject.layer;
+		if ((layer != 9 && layer != 20) || !Coop.Bind() || !Coop.P2Exists() || !Look())
+		{
+			return;
+		}
+		Fsm fsm = TrapOf(proxy);
+		if (fsm == null || fsm.GameObject == null)
+		{
+			return;
+		}
+		Kind kind = KindOf(fsm.GameObject.name, fsm.Name);
+		if (kind == null || !kind.Stay)
+		{
+			return;
+		}
+		HeroController p1 = Coop.P1Hero();
+		HeroController p2 = Coop.P2Hero();
+		bool isP2;
+		if (p2 != null && other.transform.IsChildOf(p2.transform))
+		{
+			isP2 = true;
+		}
+		else if (p1 != null && other.transform.IsChildOf(p1.transform))
+		{
+			isP2 = false;
+		}
+		else
+		{
+			return;
+		}
+		Claim c = Find(fsm);
+		if (c != null)
+		{
+			if (c.P2 != isP2)
+			{
+				runOriginal = false;
+				if (!c.OtherLogged)
+				{
+					c.OtherLogged = true;
+					Plugin.Log.LogInfo($"[Trap] '{c.Name}' touched by {P(isP2)}: ignored, it already belongs to {P(c.P2)}");
+				}
+			}
+			return;
+		}
+		if (!isP2)
+		{
+			if (!runOriginal)
+			{
+				return;
+			}
+		}
+		else
+		{
+			string why = WhyNotP2(p1, p2);
+			if (why != null)
+			{
+				runOriginal = false;
+				if (Time.time - staySkipLog > 5f)
+				{
+					staySkipLog = Time.time;
+					Plugin.Log.LogInfo($"[Trap] '{fsm.GameObject.name}' touched by P2: ignored ({why}); P1 is not taken for it");
+				}
+				return;
+			}
+			runOriginal = true;
+		}
+		Add(fsm, fsm.GameObject.name, isP2);
+		pending = claims[claims.Count - 1];
+		pendingState = fsm.ActiveStateName;
+	}
+
+	internal static void AfterTriggerStay()
+	{
+		Claim c = pending;
+		if (c == null)
+		{
+			return;
+		}
+		pending = null;
+		int i = claims.IndexOf(c);
+		if (i < 0)
+		{
+			return;
+		}
+		string now = c.Fsm.ActiveStateName;
+		if (now == pendingState)
+		{
+			// The FSM didn't react to this touch: no claim.
+			claims.RemoveAt(i);
+			if (c.P2)
+			{
+				P2Claims--;
+			}
+			return;
+		}
+		Plugin.Log.LogInfo(c.P2
+			? $"[Trap] '{c.Name}' took P2 ('{pendingState}' -> '{now}'): its FSM '{c.Fsm.Name}' runs in P2 context until it lets her go (no Event pull of P1)"
+			: $"[Trap] '{c.Name}' took P1 ('{pendingState}' -> '{now}'): stays on P1; the mod's cutscene follow is held off while it holds her, P2 keeps her control and place");
+		Dump(c.Fsm, c.Name);
+	}
+
 	private static void Add(Fsm fsm, string name, bool p2)
 	{
-		claims.Add(new Claim { Fsm = fsm, Name = name, P2 = p2, Time = Time.time });
+		Kind kind = (fsm.GameObject != null ? KindOf(fsm.GameObject.name, fsm.Name) : null) ?? Traps[0];
+		claims.Add(new Claim { Fsm = fsm, Kind = kind, Name = name, P2 = p2, Time = Time.time });
 		if (p2)
 		{
 			P2Claims++;
@@ -290,7 +425,7 @@ internal static class GlobFix
 			{
 				continue;
 			}
-			if (!c.P2 || Coop.InP2() || !Coop.P2Exists() || Coop.P2Hero() == null)
+			if (!c.P2 || Coop.InP2() || Time.time - c.Time > c.Kind.Life || !Coop.P2Exists() || Coop.P2Hero() == null)
 			{
 				return false;
 			}
@@ -316,6 +451,25 @@ internal static class GlobFix
 			}
 		}
 	}
+
+	// Postfix of Fsm.ExitState: a trap that stays in the scene (a cannon) lets go when its FSM leaves its end state.
+	internal static void OnExitState(Fsm fsm, FsmState state)
+	{
+		if (state == null)
+		{
+			return;
+		}
+		for (int i = claims.Count - 1; i >= 0; i--)
+		{
+			Claim c = claims[i];
+			if (c.Fsm == fsm && c.Kind.EndState != null && state.Name == c.Kind.EndState)
+			{
+				Remove(i, "left '" + c.Kind.EndState + "'");
+			}
+		}
+	}
+
+	internal static bool AnyClaims => claims.Count > 0;
 
 	// Prefix of Fsm.ProcessEvent: true drops the event. The glob's FSM assumes one hero: a new gooping sends REGOOPED
 	// (the older glob recycles itself with no release) and FSM CANCEL (it bursts out) to every glob. With two heroes
@@ -425,7 +579,7 @@ internal static class GlobFix
 		for (int i = 0; i < claims.Count; i++)
 		{
 			Claim c = claims[i];
-			if (!c.P2 || now - c.Time > MaxLife)
+			if (!c.P2 || now - c.Time > c.Kind.Life)
 			{
 				continue;
 			}
@@ -449,7 +603,7 @@ internal static class GlobFix
 		for (int i = 0; i < claims.Count; i++)
 		{
 			Claim c = claims[i];
-			if (c.P2 || now - c.Time > MaxLife)
+			if (c.P2 || now - c.Time > c.Kind.Life)
 			{
 				continue;
 			}
@@ -474,9 +628,9 @@ internal static class GlobFix
 		string kind = name;
 		for (int i = 0; i < Traps.Length; i++)
 		{
-			if (name.StartsWith(Traps[i][0], StringComparison.Ordinal))
+			if (name.StartsWith(Traps[i].Prefix, StringComparison.Ordinal))
 			{
-				kind = Traps[i][0];
+				kind = Traps[i].Prefix;
 				break;
 			}
 		}
@@ -584,6 +738,23 @@ internal static class GlobTriggerPatch
 	}
 }
 
+// Cannons hear their 'Hero Detector' through the stay proxy (see GlobFix.OnTriggerStay).
+[HarmonyPatch(typeof(PlayMakerTriggerStay2D), "OnTriggerStay2D")]
+internal static class GlobTriggerStayPatch
+{
+	[HarmonyPriority(Priority.Last)]
+	private static void Prefix(PlayMakerTriggerStay2D __instance, Collider2D other, ref bool __runOriginal)
+	{
+		GlobFix.OnTriggerStay(__instance, other, ref __runOriginal);
+	}
+
+	private static Exception Finalizer(Exception __exception)
+	{
+		GlobFix.AfterTriggerStay();
+		return __exception;
+	}
+}
+
 // A glob claimed by P2 runs every FSM entry point in P2 context (as the mod does for its grab windows).
 [HarmonyPatch]
 internal static class GlobContextPatch
@@ -623,6 +794,18 @@ internal static class GlobEventPatch
 {
 	[HarmonyPriority(Priority.First)]
 	private static bool Prefix(Fsm __instance, FsmEvent fsmEvent) => !GlobFix.DropEvent(__instance, fsmEvent);
+}
+
+[HarmonyPatch(typeof(Fsm), "ExitState")]
+internal static class GlobEndStatePatch
+{
+	private static void Postfix(Fsm __instance, FsmState state)
+	{
+		if (GlobFix.AnyClaims)
+		{
+			GlobFix.OnExitState(__instance, state);
+		}
+	}
 }
 
 [HarmonyPatch(typeof(PlayMakerFSM), "OnDisable")]
