@@ -127,7 +127,10 @@ internal static class FishingFix
 			{
 				n++;
 			}
-			GlobFix.DumpFsm(pm.Fsm, name);
+			if (FishingDiag.Enabled != null && FishingDiag.Enabled.Value)
+			{
+				GlobFix.DumpFsm(pm.Fsm, name);
+			}
 		}
 		if (first && logs < 80)
 		{

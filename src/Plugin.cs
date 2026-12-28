@@ -16,7 +16,7 @@ using UnityEngine;
 
 namespace SilksongCoopCamera;
 
-[BepInPlugin("silksongcoop.camera.lookahead", "Silksong Coop Fixes", "0.4.0")]
+[BepInPlugin("silksongcoop.camera.lookahead", "Silksong Coop Fixes", "0.4.1")]
 [BepInDependency("silksongcoop")]
 public class Plugin : BaseUnityPlugin
 {
@@ -82,8 +82,8 @@ public class Plugin : BaseUnityPlugin
 		FrostFix.Enabled = Config.Bind("Fixes", "FrostPerPlayer", true, "In the cold peaks each player is warmed only by the heat lamps she stands in. Off: P2 shares P1's warmth (P2 freezes in a lamp while P1 is away, and is warm anywhere while P1 is in one).");
 		HeroActionCache.Enabled = Config.Bind("Fixes", "HeroActionsFollowThePlayer", true, "The game's 'HeroControllerMethods' FSM action remembers for good the first hero it acted on. Pooled objects (the slab flies' spit) then took the control of the player they trapped last time instead of the one they just hit: both players stuck together, one left without control. On: in a hero's own FSMs and in trapping globs the action acts on the player it belongs to each time its state starts; elsewhere a mismatch is only reported ([Hero action] in the log).");
 		FishingFix.Enabled = Config.Bind("Fixes", "P2CanFish", true, "P2's Linecaster lure talks to P2: nibbles and bites reach P2's rod instead of going to P1 (P2 never got a bite).");
-		FishingDiag.Enabled = Config.Bind("Diagnostics", "FishingLog", true, "Log what each player's Linecaster does while fishing ([Fishing] lines). Changes nothing in the game.");
-		UpdraftFix.Enabled = Config.Bind("Fixes", "P1UpdraftStateEnds", true, "P1 stops being treated as inside an updraft (gliding/floating) once her body is out of every updraft of the room. The count got stuck when she died to a hazard inside one and came back next to P2.");
+		FishingDiag.Enabled = Config.Bind("Diagnostics", "FishingLog", false, "Log what each player's Linecaster does while fishing ([Fishing] lines). Changes nothing in the game.");
+		UpdraftFix.Enabled = Config.Bind("Fixes", "P1UpdraftStateEnds", true, "P1 stops being treated as inside an updraft (gliding/floating) once her body is out of every updraft of the room. The count got stuck when she died to a hazard inside one and came back next to P2. Also lifts P1 when she is in an updraft whose single lift call went to P2 (clam shells).");
 		CogStay.Enabled = Config.Bind("Fixes", "CogHitsP2Inside", true, "Spinning cog blades only look at the moment a hero enters them. When the game misses that moment for P2 she can stand inside the blade unhurt. On: if P2's hit box stays inside a cog with no touch from the game, the game's own touch is run again ([Cog stay] in the log).");
 		InkFix.Enabled = Config.Bind("Fixes", "InkEndsForBoth", true, "The ink status (Sea of Sorrow) runs on one timer that only remembers the last hero inked: when both get inked, the first one stays black and dripping for good. On: the timer ends the ink on every inked hero, and a hero left black with no ink timer running is cleared ([Ink] in the log).");
 		P2OwnTint.Enabled = Config.Bind("Fixes", "P2KeepsColourOnOwnSprites", true, "Hornet sprites drawn from P2's own objects (e.g. while fishing with the Linecaster) get P2's colours too. Off: only P2's main body is recoloured.");
