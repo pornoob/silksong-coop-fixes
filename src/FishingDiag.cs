@@ -33,6 +33,46 @@ internal static class FishingDiag
 	// True while a hero is in a fishing state: the EnterState postfix below only works then.
 	internal static bool Watching;
 	private static float watchUntil;
+	private static float nextFloor;
+	private static int floorLogs;
+	private static readonly System.Collections.Generic.List<Renderer> drawn = new System.Collections.Generic.List<Renderer>();
+
+	// "P2 looks lifted off the floor while fishing when the players walk apart": once a second, how far her body and
+	// each Hornet sprite drawn for her are from the floor, and where the camera is. Tells a real gap from a drawn one.
+	private static void FloorCheck()
+	{
+		if (Time.time < nextFloor || floorLogs >= 400 || !Coop.P2Exists())
+		{
+			return;
+		}
+		nextFloor = Time.time + 1f;
+		HeroController p2 = Coop.P2Hero();
+		HeroController p1 = Coop.P1Hero();
+		Collider2D body = p2 != null ? p2.GetComponent<Collider2D>() : null;
+		if (body == null || p1 == null || !p2.gameObject.activeInHierarchy)
+		{
+			return;
+		}
+		floorLogs++;
+		float feet = body.bounds.min.y;
+		RaycastHit2D hit = Physics2D.Raycast(new Vector2(body.bounds.center.x, feet + 0.2f), Vector2.down, 10f, 1 << 8);
+		string floor = hit.collider != null ? $"{feet - hit.point.y:0.00} above '{hit.collider.name}'" : "no floor within 10u";
+		string sprites = "";
+		p2.GetComponentsInChildren(false, drawn);
+		foreach (Renderer r in drawn)
+		{
+			if (r != null && r.enabled && (r.gameObject == p2.gameObject || r.name.StartsWith("Tool Hornet")))
+			{
+				Vector3 at = r.transform.position;
+				sprites += $" '{r.name}' at ({at.x:0.00}, {at.y:0.00}, {at.z:0.000}) bottom {r.bounds.min.y - feet:0.00} from feet;";
+			}
+		}
+		Camera cam = GameCameras.instance != null ? GameCameras.instance.mainCamera : null;
+		string view = cam != null ? $"({cam.transform.position.x:0.00}, {cam.transform.position.y:0.00}, {cam.transform.position.z:0.00}) fov {cam.fieldOfView:0.0}" : "-";
+		Transform parent = p2.transform.parent;
+		Vector3 a = p1.transform.position, b = p2.transform.position;
+		Plugin.Log.LogInfo($"[Fishing] floor: P2 at ({b.x:0.00}, {b.y:0.00}) feet {floor}, on ground {p2.cState.onGround}, parent '{(parent != null ? parent.name : "none")}';{sprites} P1 at ({a.x:0.00}, {a.y:0.00}); camera {view}; t {Time.time:0.00}");
+	}
 
 	// Every state the rod (hero 'Tool Attacks') and the lure enter while someone fishes: the per-frame poll above
 	// misses states that last less than a frame (who won the tug, why it ended).
@@ -89,6 +129,10 @@ internal static class FishingDiag
 			return;
 		}
 		Watching = Time.time < watchUntil;
+		if (Watching)
+		{
+			FloorCheck();
+		}
 		Look(watches[0], Coop.P1Hero(), "P1");
 		if (Coop.P2Exists())
 		{
