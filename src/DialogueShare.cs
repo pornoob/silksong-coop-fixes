@@ -31,9 +31,11 @@ internal static class DialogueSharePatch
 	private static FieldInfo dialogueInstance;
 	private static FieldInfo dialogueRunning;
 	private static FieldInfo yesNoInstance;
+	private static FieldInfo questInstance; // the Yes/No that accepts or hands in a wish
 	private static FieldInfo yesNoYes;
 	private static FieldInfo yesNoNo;
 	private static bool ours;
+	private static Component board; // the wish board last opened (its own pane, no dialogue or Yes/No box)
 	private static float lastOpen = -10f;
 
 	private static MethodBase TargetMethod()
@@ -49,6 +51,11 @@ internal static class DialogueSharePatch
 		dialogueInstance = AccessTools.Field(typeof(DialogueBox), "_instance") ?? throw new MissingFieldException("DialogueBox._instance");
 		dialogueRunning = AccessTools.Field(typeof(DialogueBox), "isDialogueRunning") ?? throw new MissingFieldException("DialogueBox.isDialogueRunning");
 		yesNoInstance = AccessTools.Field(typeof(DialogueYesNoBox), "_instance");
+		questInstance = AccessTools.Field(typeof(QuestYesNoBox), "_instance");
+		if (questInstance == null)
+		{
+			Plugin.Log.LogWarning("[Dialogue share] quest box field not found: P2 can't accept wishes in talks she didn't start");
+		}
 		yesNoYes = AccessTools.Field(typeof(YesNoBox), "currentYes");
 		yesNoNo = AccessTools.Field(typeof(YesNoBox), "currentNo");
 		if (yesNoInstance == null || yesNoYes == null || yesNoNo == null)
@@ -58,19 +65,32 @@ internal static class DialogueSharePatch
 		return AccessTools.Method(coopInput, "Tick");
 	}
 
+	// The board's pane sits on its own object and is deactivated once it has closed.
+	internal static void NoteBoard(Component opened) => board = opened;
+
 	private static bool BoxOpen()
 	{
+		if (board != null && board.gameObject.activeInHierarchy)
+		{
+			return true;
+		}
 		var box = dialogueInstance.GetValue(null) as DialogueBox;
 		if (box != null && (bool)dialogueRunning.GetValue(box))
 		{
 			return true;
 		}
-		if (yesNoInstance == null || yesNoYes == null || yesNoNo == null)
+		return IsAsking(yesNoInstance) || IsAsking(questInstance);
+	}
+
+	// Both Yes/No boxes (plain and quest) keep their answers in YesNoBox while they are open.
+	private static bool IsAsking(FieldInfo instance)
+	{
+		if (instance == null || yesNoYes == null || yesNoNo == null)
 		{
 			return false;
 		}
-		var yn = yesNoInstance.GetValue(null) as DialogueYesNoBox;
-		return yn != null && (yesNoYes.GetValue(yn) != null || yesNoNo.GetValue(yn) != null);
+		var box = instance.GetValue(null) as YesNoBox;
+		return box != null && box.gameObject.activeInHierarchy && (yesNoYes.GetValue(box) != null || yesNoNo.GetValue(box) != null);
 	}
 
 	private static void Release(string why)
@@ -142,4 +162,10 @@ internal static class DialogueSharePatch
 		ours = true;
 		Plugin.Log.LogInfo("[Dialogue share] a dialogue box is open in a talk P2 didn't start with Up: P2's pad can pass it too");
 	}
+}
+
+[HarmonyPatch(typeof(QuestItemBoard), "OpenPane")]
+internal static class QuestBoardOpenPatch
+{
+	private static void Postfix(QuestItemBoard __instance) => DialogueSharePatch.NoteBoard(__instance);
 }
