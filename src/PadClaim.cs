@@ -44,6 +44,13 @@ internal static class PadClaimPatch
 	private static InputDevice staleP1;
 	private static ulong staleP1Tick;
 	private static float lastP1Input;
+	// The pad that last moved P1's action set (never P2's pad): where P1's player really is. Steam Input can
+	// move a controller to another virtual pad without the pad list changing, so this may differ from p1Home.
+	private static InputDevice p1Driving;
+	private static ulong p1DrivingTick;
+	private static float lastDrivingInput;
+	private static float drivingSince;
+	private static InputDevice blockedLogged;
 	// Pads WE added to P1's ExcludeDevices (never P2's pad, which the mod excludes), and on which action set.
 	private static readonly List<InputDevice> locked = new List<InputDevice>();
 	private static HeroActions lockedOn;
@@ -157,6 +164,8 @@ internal static class PadClaimPatch
 				p1Confirmed = false;
 				p1Home = null;
 				p2Old = null;
+				p1Driving = null;
+				blockedLogged = null;
 				Plugin.Log.LogInfo("[Pad claim] the controller list changed: P1's pad is learned again (until then any pad that isn't P2's moves P1)");
 			}
 			InputDevice chosen = (InputDevice)p2DeviceProp.GetValue(null);
@@ -433,6 +442,8 @@ internal static class PadClaimPatch
 			p1Confirmed = false;
 			p1Home = null;
 			p2Old = null;
+			p1Driving = null;
+			blockedLogged = null;
 			return;
 		}
 		HeroActions actions = p2Actions();
@@ -479,6 +490,37 @@ internal static class PadClaimPatch
 				p1Confirmed = true;
 				Plugin.Log.LogInfo($"[Pad claim] P1's pad confirmed: pad[{PadIndex(p1Now)}] '{p1Now.Name}'");
 			}
+			// Where P1's player really is: the pad P1's action set was on last frame (this frame's may already be
+			// a free pad P2 is pressing).
+			if (p1Driving != null && !p1Driving.IsAttached)
+			{
+				p1Driving = null;
+			}
+			if (p1Prev != null && p1Prev != InputDevice.Null && p1Prev.IsAttached && p1Prev != p2
+				&& p1PrevType == BindingSourceType.DeviceBindingSource && p1Prev.Name != BotPadName && p1Prev != p1Driving)
+			{
+				p1Driving = p1Prev;
+				p1DrivingTick = p1Prev.LastInputTick;
+				lastDrivingInput = now;
+				drivingSince = now;
+			}
+			else if (p1Driving != null && p1Driving.LastInputTick != p1DrivingTick)
+			{
+				p1DrivingTick = p1Driving.LastInputTick;
+				lastDrivingInput = now;
+			}
+			if (p1Confirmed && bothPlaying && p2RealInput && p1Home != null && p1Driving != null && p1Driving != p1Home && p1Driving != p2 && p1Driving != p2Old
+				&& p1Now == p1Driving && p1Prev == p1Driving && now - lastDrivingInput < IdleSeconds.Value
+				&& now - lastP1Input > GhostSeconds && now - drivingSince > GhostSeconds)
+			{
+				// P2 plays on its own pad, P1's hero has been moved by one other pad for over a minute and the pad
+				// confirmed for P1 has been silent all that time: Steam Input moved P1's controller to this pad.
+				// Without this, every button on it while P2 stands still would hand it to P2 (the players' controls
+				// swap for a moment). Never the pad P2 just left: a button on that one takes P2 back.
+				Plugin.Log.LogInfo($"[Pad claim] P1's pad moved: pad[{PadIndex(p1Home)}] silent for {Secs(now - lastP1Input)} while pad[{PadIndex(p1Driving)}] '{p1Driving.Name}' moves P1 and P2 plays on pad[{PadIndex(p2)}]; P1's pad is now pad[{PadIndex(p1Driving)}]");
+				SetP1Home(p1Driving, now);
+				blockedLogged = null;
+			}
 			if (p1Home != p1Watched)
 			{
 				SetP1Home(p1Home, now);
@@ -519,9 +561,20 @@ internal static class PadClaimPatch
 				{
 					continue;
 				}
+				if (p1Confirmed && d != p2Old && d == p1Driving && drivingSince < lastP2Input && p2RealInput && p2Idle < GhostSeconds && p1Idle > p2Idle)
+				{
+					// Not a free pad: it is the one moving P1's hero, P1's confirmed pad has been silent for longer
+					// than P2's, and P2's own pad was in use a moment ago. This is P1's player pressing a button.
+					if (blockedLogged != d)
+					{
+						blockedLogged = d;
+						Plugin.Log.LogInfo($"[Pad claim] a button on pad[{PadIndex(d)}] '{d.Name}' ignored: that pad is moving P1 (P1's confirmed pad[{PadIndex(p1Home)}] silent for {Secs(p1Idle)}, P2's pad[{PadIndex(p2)}] for {Secs(p2Idle)})");
+					}
+					continue;
+				}
 				if (p1Confirmed)
 				{
-					// A free pad woke up. P1's pad never changes here (the player reorders pads in Steam Input if
+					// A free pad woke up. A button on it never changes P1's pad (only the re-learning above does; the player reorders pads in Steam Input if
 					// needed): the pad is P2's once P2's own has been silent for a moment, or at once if it is the
 					// pad P2 had before.
 					if (d != p2Old && p2Idle < IdleSeconds.Value)
@@ -556,7 +609,7 @@ internal static class PadClaimPatch
 				watchedTick = d.LastInputTick;
 				lastP2Input = now;
 				p2RealInput = true;
-				Plugin.Log.LogInfo($"[Pad claim] a button on pad[{PadIndex(d)}] '{d.Name}' (not P1's pad) gave it to P2 ({why}; P2's pad silent for {Secs(p2Idle)}, P1's for {Secs(p1Idle)}; P1 is on '{known?.Name ?? "keyboard/none"}')");
+				Plugin.Log.LogInfo($"[Pad claim] a button on pad[{PadIndex(d)}] '{d.Name}' (not P1's pad) gave it to P2 ({why}; P2's pad silent for {Secs(p2Idle)}, P1's for {Secs(p1Idle)}; P1 is on '{known?.Name ?? "keyboard/none"}' pad[{PadIndex(known)}], last moved by pad[{PadIndex(p1Driving)}]; P2 was on pad[{PadIndex(p2)}])");
 				p2 = d;
 				return;
 			}

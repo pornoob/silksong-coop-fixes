@@ -20,7 +20,7 @@ para *Hollow Knight: Silksong* (GOG 1.0.30000). No reemplaza al mod: lo parchea 
 - **Túneles:** si una jugadora está dentro de un túnel y la otra fuera, se ven las dos (sin cortina negra ni recuadro).
 - **Zonas enmascaradas:** con una jugadora dentro y otra fuera, la máscara inversa de la zona ya no tapa a la de fuera (`Fixes.InverseMaskFix`).
 - **Oscuridad de P1:** se destraba la viñeta de P1 cuando queda en su estado de muerte por peligro y la pantalla queda casi negra fuera de las zonas oscuras (`Fixes.VignetteFix`; sin confirmar en juego).
-- **Mandos:** P2 recupera su mando apretando un botón si se apagó; el plugin nunca le cambia el mando a P1 (el orden lo decide Steam Input).
+- **Mandos:** P2 recupera su mando apretando un botón si se apagó; el orden lo decide Steam Input; el plugin solo re-aprende el mando de P1 si otro lo mueve más de un minuto mientras el suyo está callado.
 - **Entregas de los mensajeros (opcional, apagado):** `Comfort.DeliveriesDontBreak` hace que el encargo no se dañe por golpes ni por tiempo.
 - **Agua y planeo:** vigilantes para no quedar trabadas.
 - **Bestia Campana:** las dos montadas durante el viaje.
