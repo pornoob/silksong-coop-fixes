@@ -199,6 +199,54 @@ internal static class DarknessLevelLogPatch
 	private static void Prefix(int darknessLevel) => P2Light.NoteLevelChange(darknessLevel);
 }
 
+// The camera on P2 alone (L3+R3): the darkness swaps sides. P1's vignette is a finite sprite centred on P1 with solid
+// black borders around it ('Darkness Border'); the top and bottom ones start 58 u from the centre (at scale 5.5). With
+// the camera on P2 that far from P1 (seen in Greymoor_03, P2 100 u above P1) the border's straight edge crossed the
+// screen: darker on the border's side, P2's hole doesn't clear it as it clears the sprite. So while the camera follows
+// only P2 the vignette sits on P2 (at P1's darkness level) and the hole goes to P1.
+// The mod's CoopVignette.Tick puts the rig on P1 every frame: right after it, here.
+[HarmonyPatch]
+internal static class VignetteOnFocusPatch
+{
+	private static readonly Type Vig = AccessTools.TypeByName("SilksongCoop.CoopVignette");
+	private static readonly AccessTools.FieldRef<Transform> Rig =
+		Vig == null || AccessTools.Field(Vig, "rig") == null ? null : AccessTools.StaticFieldRefAccess<Transform>(AccessTools.Field(Vig, "rig"));
+	private static bool logged;
+
+	private static bool Prepare() => Vig != null && AccessTools.Method(Vig, "Tick") != null && Rig != null;
+
+	private static MethodBase TargetMethod() => AccessTools.Method(Vig, "Tick");
+
+	// True while P1's vignette is centred on P2.
+	internal static bool Swapped { get; private set; }
+
+	private static void Postfix()
+	{
+		Swapped = false;
+		if (CameraFocus.Focus != 2 || !P2Light.Ready || !Coop.Bind() || !Coop.P2Exists())
+		{
+			return; // without our hole (it goes to P1) nothing would light P1: leave it as it was
+		}
+		HeroController p1 = Coop.P1Hero();
+		HeroController p2 = Coop.P2Hero();
+		Transform rig = Rig();
+		// A detached vignette (HeroLight.Detach) doesn't move with the rig: the hole must then stay with P2.
+		if (p1 == null || p1.vignette == null || rig == null || p1.vignette.transform.parent != rig
+			|| p2 == null || !p2.gameObject.activeInHierarchy)
+		{
+			return;
+		}
+		Vector3 p = p2.transform.position;
+		rig.position = new Vector3(p.x, p.y, rig.position.z);
+		Swapped = true;
+		if (!logged)
+		{
+			logged = true;
+			Plugin.Log.LogInfo("[P2 light] camera on P2 alone: P1's vignette sits on P2 and the hole on P1 (logged once)");
+		}
+	}
+}
+
 internal static class P2Light
 {
 	internal static bool Ready => go != null; // built: the mod doesn't put its own back
@@ -277,8 +325,10 @@ internal static class P2Light
 			}
 			level2 = want;
 		}
-		float target = level2 == level1 ? local : (ScaleOf.TryGetValue(level2, out float s) ? s : local);
-		bool locked = level2 == level1 && Mathf.Abs(scale2 - target) < 0.05f; // already with P1: follow her exactly
+		// Swapped (camera on P2 alone): the hole is P1's, on the vignette's own level (P1's), so it follows it exactly.
+		bool swapped = VignetteOnFocusPatch.Swapped && CameraFocus.Focus == 2;
+		float target = level2 == level1 || swapped ? local : (ScaleOf.TryGetValue(level2, out float s) ? s : local);
+		bool locked = swapped || (level2 == level1 && Mathf.Abs(scale2 - target) < 0.05f); // already with P1: follow her exactly
 		if (scale2 < 0f || locked)
 		{
 			scale2 = target;
@@ -304,18 +354,18 @@ internal static class P2Light
 			UnityEngine.Object.Destroy(mod);
 			ModLights.P2Light() = null;
 		}
-		Vector3 offset = vig.position - p1.transform.position; // the vignette sits just below P1 (and nearer the camera)
+		Vector3 offset = vig.position - (swapped ? p2 : p1).transform.position; // the vignette sits just below its hero (and nearer the camera)
 		if (((Vector2)offset).sqrMagnitude > 4f * rig * rig)
 		{
-			offset = new Vector3(0f, -0.58f * rig, offset.z); // vignette detached (HeroLight.Detach): use its usual spot
+			offset = new Vector3(0f, -0.58f * rig, offset.z); // vignette detached (HeroLight.Detach), or the swap's first or last frame: use its usual spot
 		}
-		Vector3 pos = p2.transform.position + new Vector3(offset.x, offset.y, 0f);
+		Vector3 pos = (swapped ? p1 : p2).transform.position + new Vector3(offset.x, offset.y, 0f);
 		pos.z = vig.position.z;
 		go.transform.position = pos;
 		float w = scale2 * rig;
 		go.transform.localScale = new Vector3(w, w, 1f);
 		int key = level2 * 1000 + Mathf.RoundToInt(scale2 * 10f);
-		if (key != lastLog && Mathf.Abs(scale2 - target) < 0.05f)
+		if (!swapped && key != lastLog && Mathf.Abs(scale2 - target) < 0.05f)
 		{
 			lastLog = key;
 			Plugin.Log.LogInfo($"[P2 light] P2's hole: level {level2}, scale {scale2:0.00} x rig {rig:0.00} (P1 level {level1}, scale {local:0.00})");
