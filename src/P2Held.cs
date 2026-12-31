@@ -17,7 +17,7 @@ internal static class P2Held
 		{
 			return slide;
 		}
-		return GlobFix.P2GlobName();
+		return GlobFix.P2GlobName() ?? DoorP1Down.HeldName();
 	}
 
 	private static bool holding;
