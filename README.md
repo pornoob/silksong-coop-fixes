@@ -5,6 +5,8 @@ para *Hollow Knight: Silksong* (GOG 1.0.30000). No reemplaza al mod: lo parchea 
 
 ![Co-op con el HUD de P2](docs/coop-0.2.1.jpg)
 
+![Los dos marcadores en el mapa](docs/coop-map-0.4.3.jpg)
+
 ## Qué hace
 - **Cámara:** mira hacia adelante y hacia abajo según hacia dónde vas; se descongela si queda pegada; trae a P2 si queda fuera de la pantalla (salvo si una jugadora pidió la cámara con L3+R3).
 - **HUD de P2 igual al de P1:** máscaras, brillo de los hilos con seda para atar, marco del blasón, carrete de seda con hilos animados, herramientas con su anillo de usos y habilidades. Las máscaras llenas de P2 tienen cara aunque P1 no tenga ninguna (P1 caída).
