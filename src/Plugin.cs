@@ -65,6 +65,7 @@ public class Plugin : BaseUnityPlugin
 		TowerZoom.MaxTower = Config.Bind("Camera", "TowerMaxZoom", 1.8f, new ConfigDescription("Zoom cap in narrow tall rooms when TowerZoom is on (the mod's MaxZoom still applies).", new AcceptableValueRange<float>(1f, 2.4f)));
 		HudSpool.OrbFollowsP2 = Config.Bind("HUD", "BindOrbFollowsP2Silk", true, "P2's binding circle shows P2's silk (white when P2 can bind). Off: it copies P1's circle live, as before 0.2.0.");
 		HitFixPatch.Enabled = Config.Bind("Combat", "FixWrongPlayerHits", true, "An enemy hit that reaches a player who isn't touching the attack, while the other player is, goes to the other player.");
+		GrabOwner.Enabled = Config.Bind("Fixes", "GrabBelongsToToucher", true, "A grab (Swamp Barnacle...) belongs from start to end to the player who touched it: the enemy acts on her, reads her buttons for the struggle, and the off-screen rescue waits.");
 		WoundStartFix.Enabled = Config.Bind("Combat", "WoundGoesToToucher", true, "A multi-hit wound or grab started by an enemy goes to the player who touches its hitbox, not to the enemy's current target.");
 		WormContextPatch.CopyEnabled = Config.Bind("Combat", "WormDamagerForP2", true, "Sand worms: P2 gets her own copy of the scene's worm grab (it runs in P2's context), so each player is grabbed by her own and both can be grabbed at once. Needs WoundGoesToToucher. Off: one grab for both players, by turns (whoever touches a worm while it is free).");
 		SilkToHitter.Enabled = Config.Bind("Combat", "SilkGoesToHitter", true, "Silk from a world object (thread spool, silkcatcher plant, breakable) goes to the player whose attack hit it, not always to P1.");
@@ -236,6 +237,7 @@ public class Plugin : BaseUnityPlugin
 		Run("Hit", HitFixPatch.TickFree);
 		Run("Wound fix", WoundUnstick.Tick);
 		Run("Wound start fix", WoundStartFix.Tick);
+		Run("Grab owner", GrabOwner.Tick);
 		Run("Worm copies", WormContextPatch.Tick);
 		Run("Hit-stop", P2HitStopFix.Tick);
 		Run("Cog unfreeze", CogUnfreeze.Tick);

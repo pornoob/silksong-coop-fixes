@@ -55,6 +55,16 @@ internal static class WoundStartFix
 
 	private static readonly Func<bool, bool> isDownFn = IsDown;
 
+	// For GrabOwner.cs.
+	internal static Fsm WoundFsm(bool p1) => p1 ? p1Fsm : p2Fsm;
+	internal static bool IsDownFor(bool p1) => IsDown(p1);
+
+	private static bool IsGrab(string dest, string evName)
+	{
+		return (dest != null && dest.IndexOf("Grab", StringComparison.OrdinalIgnoreCase) >= 0)
+			|| (evName != null && evName.IndexOf("Grab", StringComparison.OrdinalIgnoreCase) >= 0);
+	}
+
 	private static bool IsDown(bool p1)
 	{
 		if (!downLooked)
@@ -490,6 +500,18 @@ internal static class WoundStartFix
 				}
 			}
 
+			// A grab that stays with the hero who received it is hers to the end (GrabOwner.cs).
+			if (canRedirect && !redirect && (named || hostile) && IsGrab(dest, evName))
+			{
+				if (!drop)
+				{
+					GrabOwner.Assign(sender, receiver, receiverIsP1, "took '" + evName + "'", true);
+				}
+				else
+				{
+					Plugin.Log.LogWarning($"[Grab owner] grab start '{evName}' from '{sender.GameObjectName}' dropped ({decision}): its FSM goes on with its current target");
+				}
+			}
 			if (drop)
 			{
 				return false;
@@ -568,6 +590,12 @@ internal static class WoundStartFix
 			Plugin.Log.LogWarning("[Wound start] copying sender variables failed (event still delivered): " + e.Message);
 		}
 
+		if (GrabOwner.On && IsGrab(Destination(otherFsm, ev), ev.Name)
+			&& GrabOwner.Assign(sender, other, ReferenceEquals(other, p1Hero), "touched the grab, redirected", true))
+		{
+			Coop.RunAs(other, () => otherFsm.ProcessEvent(ev, data));
+			return;
+		}
 		if (!forceLooked)
 		{
 			forceLooked = true;
