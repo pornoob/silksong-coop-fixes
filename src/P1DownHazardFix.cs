@@ -31,11 +31,39 @@ internal static class P1DownHazardFix
 		return AccessTools.Method(AccessTools.TypeByName("SilksongCoop.CoopP1Down"), "WhyVanilla");
 	}
 
+	internal static BepInEx.Configuration.ConfigEntry<bool> MemoryCocoon;
+
+	private static bool MemoryOn => MemoryCocoon != null && MemoryCocoon.Value;
+
+	// Boss rooms set in a memory (the First Weaver's Slab_10b, 2026-12-31): the mod gives P2 a cocoon there but ran the
+	// vanilla death for P1, ending the fight for both with P2 up. The mod already checked that P2 is out and up. If P2
+	// falls too, the vanilla death still runs and the game treats it as a memory death (nothing lost).
+	private static void MemoryRoom(ref string result)
+	{
+		GameManager gm = GameManager.instance;
+		if (!MemoryOn || gm == null || !gm.IsMemoryScene() || !gm.IsGameplayScene() || gm.IsInSceneTransition
+			|| gm.GameState != GlobalEnums.GameState.PLAYING || cutscene() || p2Health() <= 0)
+		{
+			return;
+		}
+		result = null;
+		Plugin.Log.LogInfo($"[P1 down fix] P1 died in a memory room with P2 up (P2 health {p2Health()}): P1 goes into the cocoon instead of the vanilla death");
+	}
+
 	private static void Postfix(ref string __result, bool nonLethal)
 	{
 		try
 		{
-			if (__result != "P2 is down too" || nonLethal)
+			if (nonLethal)
+			{
+				return;
+			}
+			if (__result == "not a normal gameplay room")
+			{
+				MemoryRoom(ref __result);
+				return;
+			}
+			if (__result != "P2 is down too")
 			{
 				return;
 			}
@@ -48,7 +76,7 @@ internal static class P1DownHazardFix
 			}
 			// The rest of the mod's checks, which "P2 is down too" skipped.
 			GameManager gm = GameManager.instance;
-			if (gm == null || !gm.IsGameplayScene() || gm.IsInSceneTransition || gm.IsMemoryScene() || gm.GameState != GlobalEnums.GameState.PLAYING
+			if (gm == null || !gm.IsGameplayScene() || gm.IsInSceneTransition || (gm.IsMemoryScene() && !MemoryOn) || gm.GameState != GlobalEnums.GameState.PLAYING
 				|| inP2() || cutscene())
 			{
 				return;

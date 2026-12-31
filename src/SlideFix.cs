@@ -1055,9 +1055,9 @@ internal static class SlideFollowHoldPatch
 		{
 			__result = "P1 sliding (SlideFix)";
 		}
-		else if (OtherHold != null)
+		else
 		{
-			__result = OtherHold(p1);
+			__result = OtherHold?.Invoke(p1) ?? EnemyHoldFix.FollowHoldReason(p1);
 		}
 	}
 }
