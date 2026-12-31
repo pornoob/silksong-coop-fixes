@@ -80,6 +80,7 @@ public class Plugin : BaseUnityPlugin
 		LiftStickFix.Enabled = Config.Bind("Fixes", "LiftCarriesP2", true, "Big lifts (platforms that carry whoever stands in a zone above them) carry P2 too: P2 standing in the zone is parented to the lift by the mod's own platform code. Off: P2 falls and lands over and over while the lift moves.");
 		LiftStickFix.CageWait = Config.Bind("Fixes", "CageLiftWaitSeconds", 3f, "Small cage lifts wait this many seconds for the other player after one steps in: they leave at once when both are inside, and with whoever is inside when the time is up. Stepping out cancels. 0 = as in the game (leave the instant P1 steps in; P2 alone never moves them). Needs LiftCarriesP2.");
 		LiftStickFix.CageTakesP2 = Config.Bind("Fixes", "CageLiftTakesP2", true, "Small cage lifts (they shut their doors as soon as P1 steps in): if P2 is right behind (within 6 units across, 2 up/down) she is set down inside next to P1 and rides along. Needs LiftCarriesP2. Off: the door closes on P2 and the mod brings her later.");
+		GateLockout.Enabled = Config.Bind("Fixes", "GateLockout", true, "Gates shut by a trigger zone (boss pits): P2's body does not shut them while P1 is up (P1 is pulled in instead), and P2 is brought to P1 if a gate closes between them.");
 		FrostFix.Enabled = Config.Bind("Fixes", "FrostPerPlayer", true, "In the cold peaks each player is warmed only by the heat lamps she stands in. Off: P2 shares P1's warmth (P2 freezes in a lamp while P1 is away, and is warm anywhere while P1 is in one).");
 		HeroActionCache.Enabled = Config.Bind("Fixes", "HeroActionsFollowThePlayer", true, "The game's 'HeroControllerMethods' FSM action remembers for good the first hero it acted on. Pooled objects (the slab flies' spit) then took the control of the player they trapped last time instead of the one they just hit: both players stuck together, one left without control. On: in a hero's own FSMs and in trapping globs the action acts on the player it belongs to each time its state starts; elsewhere a mismatch is only reported ([Hero action] in the log).");
 		FishingFix.Enabled = Config.Bind("Fixes", "P2CanFish", true, "P2's Linecaster lure talks to P2: nibbles and bites reach P2's rod instead of going to P1 (P2 never got a bite).");
@@ -229,6 +230,7 @@ public class Plugin : BaseUnityPlugin
 			}
 		}
 		Run("Rescue", Rescue.Tick);
+		Run("Gate lockout", GateLockout.Tick);
 		Run("Out of room", OutOfRoom.Tick);
 		Run("Grab guard", GrabGuard.Tick);
 		Run("Hit", HitFixPatch.TickFree);

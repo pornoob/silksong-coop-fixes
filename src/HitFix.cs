@@ -235,6 +235,47 @@ internal static class HitFixPatch
 		Freed = null; // released once; don't keep forcing control during the rest of the window
 	}
 
+	private static float nextGuardLog;
+
+	// DamageHeroDirectly clears these on "the hero" (P1's context) right before TakeDamage. A hit moved to the other
+	// hero needs the same in HER context, or the isInvincible set by her own wound state swallows it (fan blades:
+	// P2 played the hurt animation and lost no health).
+	private static void ClearDirectGuards(HeroController victim, GameObject go)
+	{
+		if (DirectHitMark.Depth <= 0)
+		{
+			return;
+		}
+		try
+		{
+			if (!Coop.Bind())
+			{
+				return;
+			}
+			bool was = false;
+			Coop.RunAs(victim, () =>
+			{
+				PlayerData pd = PlayerData.instance;
+				was = pd != null && pd.isInvincible;
+				victim.CancelDownspikeInvulnerability();
+				if (pd != null)
+				{
+					pd.isInvincible = false;
+				}
+				victim.cState.parrying = false;
+			});
+			if (was && Time.unscaledTime >= nextGuardLog)
+			{
+				nextGuardLog = Time.unscaledTime + 0.5f;
+				Plugin.Log.LogInfo($"[Hit] direct hit from '{(go != null ? go.name : "null")}' moved to {(victim == HeroController.UnsafeInstance ? "P1" : "P2")}: her isInvincible cleared first, as DamageHeroDirectly does");
+			}
+		}
+		catch (Exception e)
+		{
+			Plugin.Log.LogWarning("[Hit] could not clear the guards before a moved direct hit: " + e.Message);
+		}
+	}
+
 	private static bool Prefix(HeroController __instance, GameObject go, CollisionSide damageSide, int damageAmount, HazardType hazardType, DamagePropertyFlags damagePropertyFlags)
 	{
 		try
@@ -263,6 +304,7 @@ internal static class HitFixPatch
 				}
 				if (v == MultiHitSequence.Verdict.Move)
 				{
+					ClearDirectGuards(owner, go);
 					redirecting = true;
 					try
 					{
@@ -340,6 +382,7 @@ internal static class HitFixPatch
 				FreeUntil = Time.unscaledTime + 6f;
 				Freed = __instance;
 			}
+			ClearDirectGuards(other, go);
 			redirecting = true;
 			try
 			{

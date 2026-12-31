@@ -70,6 +70,7 @@ internal static class LiftStickFix
 	private static Func<HeroController, bool> fxVisible;
 	private static Action<HeroController, Vector3, bool> fxPlay;
 	private static AccessTools.FieldRef<LiftControl, TriggerEnterEvent> doorTrigger;
+	private static AccessTools.FieldRef<LiftControl, SimpleButton> doorButton;
 
 	// Door-lift triggers P2's body touched, by receiver instance id (reset per scene); classified once each.
 	private enum GateKind : byte { None, Cage, Understore }
@@ -102,6 +103,7 @@ internal static class LiftStickFix
 			doorLeft = AccessTools.FieldRefAccess<LiftControl, Animator>("doorLeft");
 			doorRight = AccessTools.FieldRefAccess<LiftControl, Animator>("doorRight");
 			doorTrigger = AccessTools.FieldRefAccess<LiftControl, TriggerEnterEvent>("doorCloseTrigger");
+			doorButton = AccessTools.FieldRefAccess<LiftControl, SimpleButton>("doorCloseButton");
 			Type placement = AccessTools.TypeByName("SilksongCoop.CoopPlacement") ?? throw new MissingMemberException("SilksongCoop.CoopPlacement");
 			moveHero = AccessTools.MethodDelegate<Action<HeroController, Vector3>>(
 				AccessTools.Method(placement, "MoveHero", new[] { typeof(HeroController), typeof(Vector3) })
@@ -313,6 +315,22 @@ internal static class LiftStickFix
 		bool p1In = Touches(zone, p1Point, waitP1Body);
 		Vector2 p2Pt = P2Point(p2);
 		bool p2In = Touches(zone, p2Pt, body);
+		// Only cages that leave by themselves when stepped into hold for the other player. A lever or a call plate is a
+		// deliberate order: it goes at once, as in the game (the 3 s hold gave no sign of life, and the next lever hit
+		// stopped the trip and sent it back). P2 riding alone does not take the camera from P1.
+		if (doorTrigger(cage) == null && doorButton(cage) == null)
+		{
+			if (waitCage == cage)
+			{
+				waitCage = null;
+			}
+			waitNoCamera = p2In && !p1In; // cleared by LiftWaitPatch.Finalizer
+			if (p1In != p2In)
+			{
+				Plugin.Log.LogInfo($"[Lift] cage '{CageName(cage)}': ordered by hand with only {(p1In ? "P1" : "P2")} inside: leaving at once from y {cage.transform.position.y:F1}");
+			}
+			return true;
+		}
 		if (p1In == p2In)
 		{
 			if (waitCage == cage)
@@ -328,6 +346,114 @@ internal static class LiftStickFix
 		return false;
 	}
 
+	// After every LiftControl.MoveToNextStop: the "no camera" mark of an order given by hand ends with it.
+	internal static void OrderDone()
+	{
+		if (!waitBypass)
+		{
+			waitNoCamera = false;
+		}
+	}
+
+	private static float nextPlateLog;
+
+	// From the prefix on PressurePlateBase.OnCollisionEnter2D. A call plate comes back up once the lift is a few units
+	// away; a player waiting on it is bounced, lands on it again and so calls the lift straight back, with the other
+	// one inside (alone the hero is in the lift, so nobody is on the plate). true = this landing does not count: while
+	// the lift travels with someone inside, its plates don't turn it round. Once it has arrived, stepping on calls it.
+	internal static bool IgnorePlate(PressurePlateBase plate, Collision2D collision)
+	{
+		if (Enabled == null || !Enabled.Value || !(plate is TempPressurePlate) || collision == null || !collision.collider.CompareTag("Player")
+			|| !Coop.Bind() || !Look() || !LookCage() || !Coop.P2Exists())
+		{
+			return false;
+		}
+		HeroController p1 = HeroController.UnsafeInstance, p2 = Coop.P2Hero();
+		if (p1 == null || p2 == null || p1 == p2)
+		{
+			return false;
+		}
+		if (plateForced == null)
+		{
+			plateForced = AccessTools.FieldRefAccess<PressurePlateBase, float>("forceTouchedTime");
+		}
+		if (Time.fixedTime <= plateForced(plate))
+		{
+			return false; // the game's own bounce off a rising plate
+		}
+		for (int i = 0; i < sticks.Length; i++)
+		{
+			LiftControl cage = sticks[i].Cage;
+			Collider2D[] zone = sticks[i].Colliders;
+			if (cage == null || zone == null || liftMoving(cage) == null || !HasPlate(cage, plate))
+			{
+				continue;
+			}
+			Vector2 a = BodyPoint(p1, ref waitP1Hero, ref waitP1Body);
+			bool p1In = !p1Down() && Touches(zone, a, waitP1Body);
+			Vector2 b = P2Point(p2);
+			bool p2In = p2.gameObject.activeInHierarchy && !p2Down() && !p2Parked() && Touches(zone, b, body);
+			if (!p1In && !p2In)
+			{
+				return false; // empty lift: as in the game
+			}
+			if (Time.unscaledTime >= nextPlateLog)
+			{
+				nextPlateLog = Time.unscaledTime + 1f;
+				Plugin.Log.LogInfo($"[Lift] cage '{CageName(cage)}': call plate '{plate.name}' touched at y {cage.transform.position.y:F1} while travelling with {(p1In && p2In ? "both" : p1In ? "P1" : "P2")} inside: not called back");
+			}
+			return true;
+		}
+		return false;
+	}
+
+	private static AccessTools.FieldRef<PressurePlateBase, float> plateForced;
+
+	private static bool HasPlate(LiftControl cage, PressurePlateBase plate)
+	{
+		if (!(AccessTools.Field(typeof(LiftControl), "stops").GetValue(cage) is Array stops))
+		{
+			return false;
+		}
+		foreach (object stop in stops)
+		{
+			if (stop != null && AccessTools.Field(stop.GetType(), "CallPlates").GetValue(stop) is System.Collections.IList plates && plates.Contains(plate))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private const float DoubleHitSeconds = 1.5f;
+	private static LiftControl orderedCage;
+	private static float orderedAt;
+
+	// From the prefix on LiftControl.MoveToStop: when a resting lift was last sent off.
+	internal static void NoteOrder(LiftControl cage)
+	{
+		if (cage != null && LookCage() && liftMoving(cage) == null)
+		{
+			orderedCage = cage;
+			orderedAt = Time.time;
+		}
+	}
+
+	// From the prefix on LiftControl.StopMoving. Each hit on a lift's lever stops it and sends it the other way: with
+	// two players hitting it once each, the second hit cancelled the first. false = hit right after the lift was sent
+	// off: it does not count (the MoveToNextStop that follows does nothing while the lift moves).
+	internal static bool AllowStop(LiftControl cage)
+	{
+		if (cage == null || !LookCage() || liftMoving(cage) == null)
+		{
+			return true;
+		}
+		bool ignore = Enabled != null && Enabled.Value && orderedCage == cage && Time.time - orderedAt < DoubleHitSeconds
+			&& doorTrigger(cage) == null && doorButton(cage) == null && Coop.Bind() && Coop.P2Exists();
+		Plugin.Log.LogInfo($"[Lift] cage '{CageName(cage)}': lever hit while moving at y {cage.transform.position.y:F1}: " + (ignore ? "just sent off, ignored" : "stopped; the next order goes the other way"));
+		return !ignore;
+	}
+
 	private static void WaitStart(LiftControl cage, Collider2D[] zone, string who)
 	{
 		waitCage = cage;
@@ -339,7 +465,7 @@ internal static class LiftStickFix
 	private static void WaitGo(LiftControl cage, bool p1In, string why)
 	{
 		waitCage = null;
-		Plugin.Log.LogInfo($"[Lift] cage '{CageName(cage)}': leaving ({why}; P1 {(p1In ? "inside" : "outside")})");
+		Plugin.Log.LogInfo($"[Lift] cage '{CageName(cage)}': leaving ({why}; P1 {(p1In ? "inside" : "outside")}) from y {cage.transform.position.y:F1}");
 		waitBypass = true;
 		waitNoCamera = !p1In;
 		try
@@ -973,14 +1099,60 @@ internal static class LiftWaitPatch
 			return true;
 		}
 	}
+
+	private static void Finalizer()
+	{
+		LiftStickFix.OrderDone();
+	}
+}
+
+[HarmonyPatch(typeof(PressurePlateBase), "OnCollisionEnter2D")]
+internal static class LiftPlatePatch
+{
+	private static bool failedOnce;
+
+	private static bool Prefix(PressurePlateBase __instance, Collision2D collision)
+	{
+		try
+		{
+			return !LiftStickFix.IgnorePlate(__instance, collision);
+		}
+		catch (Exception e)
+		{
+			if (!failedOnce)
+			{
+				failedOnce = true;
+				Plugin.Log.LogWarning("[Lift] call plate check failed, plates work as in the game: " + e);
+			}
+			return true;
+		}
+	}
+}
+
+[HarmonyPatch(typeof(LiftControl), nameof(LiftControl.StopMoving))]
+internal static class LiftStopPatch
+{
+	private static bool Prefix(LiftControl __instance)
+	{
+		try
+		{
+			return LiftStickFix.AllowStop(__instance);
+		}
+		catch (Exception)
+		{
+			return true;
+		}
+	}
 }
 
 // The cage leaving with P2 alone must not pan the camera away with it: that pan is for the ride P1 is on.
 [HarmonyPatch(typeof(LiftControl), nameof(LiftControl.MoveToStop), typeof(int), typeof(bool))]
 internal static class LiftWaitCameraPatch
 {
-	private static void Prefix(ref bool isControllingCamera)
+	private static void Prefix(LiftControl __instance, int stopIndex, ref bool isControllingCamera)
 	{
+		LiftStickFix.NoteOrder(__instance);
+		Plugin.Log.LogInfo($"[Lift] '{__instance.name}': ordered to stop {stopIndex} from y {__instance.transform.position.y:F1}");
 		if (LiftStickFix.WaitNoCamera)
 		{
 			isControllingCamera = false;
