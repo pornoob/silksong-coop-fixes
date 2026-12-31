@@ -2,8 +2,9 @@
 // (privado) con Gameplay.CompassTool.IsEquipped, y coloca el icono en Update sobre HeroController.instance. El mod
 // de co-op parchea PositionCompassAndCorpse (el envoltorio público, que no lee IsEquipped: "0 compass read(s)" en el
 // log), así que con la brújula solo en P2 el mapa no marcaba a nadie, y nunca marcaba a P2.
-// Aquí: el mapa marca a la Hornet que lleva la brújula. Solo P1: como en el juego. Solo P2: el icono del juego va
-// sobre P2, en azul. Las dos: el icono del juego sobre P1 y una copia azul sobre P2.
+// Aquí: el mapa marca a la Hornet que lleva la brújula. Solo P1: el icono del juego sobre P1. Solo P2: el icono del
+// juego va sobre P2. Las dos: el icono del juego sobre P1 y una copia sobre P2. Cada una con un tono suave de su
+// color (P1 rojizo, P2 azulado; [HUD] MapMarkerP1/P2). Sin P2, el icono queda blanco como en el juego.
 // Con el equipo compartido (P2OwnBuild apagado en el mod) no cambia nada. Log: [Compass].
 using System;
 using System.Collections.Generic;
@@ -16,7 +17,9 @@ internal static class MapCompassP2
 {
 	internal static BepInEx.Configuration.ConfigEntry<bool> Enabled; // [Fixes] CompassPerPlayer
 
-	private static readonly Color Blue = new Color(0.4f, 0.65f, 1f, 1f);
+	// [HUD] Multiplied over the game's white marker: pale tones of each player's dress.
+	internal static BepInEx.Configuration.ConfigEntry<Color> P1Colour, P2Colour;
+	internal static readonly Color P1Default = new Color32(255, 208, 200, 255), P2Default = new Color32(192, 218, 255, 255);
 
 	private static bool bound, failed;
 	private static Func<bool> buildActive, p2BuildIn;
@@ -39,7 +42,9 @@ internal static class MapCompassP2
 	private static readonly List<Color> iconSpriteColours = new List<Color>();
 	private static readonly List<tk2dBaseSprite> iconTk = new List<tk2dBaseSprite>();
 	private static readonly List<Color> iconTkColours = new List<Color>();
-	private static bool iconTinted;
+	private static SpriteRenderer[] cloneSprites = new SpriteRenderer[0];
+	private static tk2dBaseSprite[] cloneTk = new tk2dBaseSprite[0];
+	private static Color iconTint = Color.white, cloneTint = Color.white;
 
 	private static bool Bind()
 	{
@@ -155,12 +160,13 @@ internal static class MapCompassP2
 		{
 			return;
 		}
+		if (ownerMap == map) TintIcon(Color.white); // only the copy was lost: read the original colours
 		ownerMap = map;
 		iconSprites.Clear();
 		iconSpriteColours.Clear();
 		iconTk.Clear();
 		iconTkColours.Clear();
-		iconTinted = false;
+		iconTint = Color.white;
 		foreach (SpriteRenderer s in icon.GetComponentsInChildren<SpriteRenderer>(true))
 		{
 			iconSprites.Add(s);
@@ -176,32 +182,46 @@ internal static class MapCompassP2
 		clone.name = "Compass Icon P2";
 		clone.transform.localRotation = Quaternion.identity;
 		clone.transform.localScale = Vector3.one;
-		foreach (SpriteRenderer s in clone.GetComponentsInChildren<SpriteRenderer>(true))
-		{
-			s.color *= Blue;
-		}
-		foreach (tk2dBaseSprite s in clone.GetComponentsInChildren<tk2dBaseSprite>(true))
-		{
-			s.color *= Blue;
-		}
+		cloneSprites = clone.GetComponentsInChildren<SpriteRenderer>(true);
+		cloneTk = clone.GetComponentsInChildren<tk2dBaseSprite>(true);
+		cloneTint = Color.white;
 		clone.SetActive(false);
 		Plugin.Log.LogInfo($"[Compass] P2's map marker made from '{icon.name}' ({iconSprites.Count} sprite renderer(s), {iconTk.Count} tk2d sprite(s))");
 	}
 
-	private static void TintIcon(bool blue)
+	// The game's icon times c (white = as in the game). Only writes when the colour changes.
+	private static void TintIcon(Color c)
 	{
-		if (iconTinted == blue)
+		if (iconTint == c)
 		{
 			return;
 		}
-		iconTinted = blue;
+		iconTint = c;
 		for (int i = 0; i < iconSprites.Count; i++)
 		{
-			if (iconSprites[i] != null) iconSprites[i].color = blue ? iconSpriteColours[i] * Blue : iconSpriteColours[i];
+			if (iconSprites[i] != null) iconSprites[i].color = iconSpriteColours[i] * c;
 		}
 		for (int i = 0; i < iconTk.Count; i++)
 		{
-			if (iconTk[i] != null) iconTk[i].color = blue ? iconTkColours[i] * Blue : iconTkColours[i];
+			if (iconTk[i] != null) iconTk[i].color = iconTkColours[i] * c;
+		}
+	}
+
+	// The copy has the same children as the icon, in the same order: same original colours.
+	private static void TintClone(Color c)
+	{
+		if (cloneTint == c)
+		{
+			return;
+		}
+		cloneTint = c;
+		for (int i = 0; i < cloneSprites.Length && i < iconSpriteColours.Count; i++)
+		{
+			if (cloneSprites[i] != null) cloneSprites[i].color = iconSpriteColours[i] * c;
+		}
+		for (int i = 0; i < cloneTk.Length && i < iconTkColours.Count; i++)
+		{
+			if (cloneTk[i] != null) cloneTk[i].color = iconTkColours[i] * c;
 		}
 	}
 
@@ -218,7 +238,7 @@ internal static class MapCompassP2
 	private static void Clear(GameMap map)
 	{
 		if (clone != null && clone.activeSelf) clone.SetActive(false);
-		if (ownerMap == map) TintIcon(false);
+		if (ownerMap == map) TintIcon(Color.white);
 	}
 
 	// After the game put its compass on HeroController.instance.
@@ -246,15 +266,17 @@ internal static class MapCompassP2
 		Prepare(map, icon);
 		HeroController p1 = Coop.P1Hero();
 		HeroController p2 = Coop.P2Exists() ? Coop.P2Hero() : null;
+		bool coop = Coop.P2Exists(); // P2 gone with the map open: back to the game's white
 		bool p2Here = p2 != null && p2.gameObject.activeInHierarchy;
 		if (p1Shown)
 		{
 			if (p1 != null) Place(icon, MapPos(map, p1));
-			TintIcon(false);
+			TintIcon(coop ? P1Colour.Value : Color.white);
 			bool both = p2Shown && p2Here;
 			if (clone.activeSelf != both) clone.SetActive(both);
 			if (both)
 			{
+				TintClone(P2Colour.Value);
 				// A hair behind P1's marker, so the two don't flicker when they overlap.
 				Vector2 p = MapPos(map, p2);
 				clone.transform.position = map.transform.TransformPoint(new Vector3(p.x, p.y, icon.transform.localPosition.z + 0.01f));
@@ -264,7 +286,7 @@ internal static class MapCompassP2
 		{
 			// Only P2 wears it: the game's icon is hers.
 			if (p2 != null) Place(icon, MapPos(map, p2));
-			TintIcon(true);
+			TintIcon(coop ? P2Colour.Value : Color.white);
 			if (clone.activeSelf) clone.SetActive(false);
 		}
 	}
