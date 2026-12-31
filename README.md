@@ -23,7 +23,13 @@ para *Hollow Knight: Silksong* (GOG 1.0.30000). No reemplaza al mod: lo parchea 
 - **Mandos:** P2 recupera su mando apretando un botón si se apagó; el orden lo decide Steam Input; el plugin solo re-aprende el mando de P1 si otro lo mueve más de un minuto mientras el suyo está callado.
 - **Entregas de los mensajeros (opcional, apagado):** `Comfort.DeliveriesDontBreak` hace que el encargo no se dañe por golpes ni por tiempo.
 - **Agua y planeo:** vigilantes para no quedar trabadas.
-- **Bestia Campana:** las dos montadas durante el viaje.
+- **Bestia Campana:** las dos montadas durante el viaje; P2 puede pedirlo aunque P1 esté lejos (`Fixes.BellBeastSeesP2`).
+- **Compuertas de jefes:** si una cae primero al foso, la otra llega con ella antes de quedar encerrada fuera (`Fixes.GateLockout`).
+- **Agarres (Swamp Barnacle):** el agarre es de quien tocó la lengua, que se suelta con su propio mando (`Fixes.GrabBelongsToToucher`).
+- **Ascensores con palanca:** salen al instante y no se devuelven por un segundo golpe casi simultáneo ni por la placa de llamada.
+- **Puertas con P1 caído:** P2 puede entrar por las puertas de apretar Arriba (`Fixes.DoorsWhileP1Down`; sin confirmar en juego).
+- **Brújula por jugadora:** el mapa marca a quien la lleve, P2 en azul (`Fixes.CompassPerPlayer`; sin confirmar en juego).
+- **Diálogos:** P2 también puede pasar los que arrancan solos y elegir Sí/No (`Controllers.P2PassesAnyDialogue`; sin confirmar en juego).
 - **Compatibilidad con la actualización del juego del 12-dic-2026:** reaplica los parches de True Local Co-op que la actualización rompió (agua de P2, daño y muerte de P2, muerte de P1 caída) y evita sus errores rojos al arrancar.
 
 ## Requisitos para compilar
