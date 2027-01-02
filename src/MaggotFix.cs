@@ -8,6 +8,7 @@
 // El log marca con "[Maggots]" quién queda con gusanos y quién no.
 using System;
 using System.Collections.Generic;
+using GlobalSettings;
 using HarmonyLib;
 using UnityEngine;
 
@@ -150,6 +151,8 @@ internal static class MaggotRegionSpool
 	private static readonly AccessTools.FieldRef<MaggotRegion, HeroController> insideHero =
 		AccessTools.FieldRefAccess<MaggotRegion, HeroController>("insideHero");
 
+	internal static HeroController Inside(MaggotRegion region) => insideHero(region);
+
 	// The hero MaggotRegion is acting for right now (null otherwise).
 	internal static HeroController Acting;
 
@@ -196,8 +199,7 @@ internal static class MaggotRegionSpool
 		{
 			return true;
 		}
-		Coop.RunAs(hc, () => hc.SetIsMaggoted(true));
-		Plugin.Log.LogInfo($"[Maggots] second player in the same maggot water; only maggoted, the region keeps tracking the first one");
+		MaggotCharmPerPlayer.EnterSecond(__instance, hc);
 		return false;
 	}
 
@@ -207,6 +209,7 @@ internal static class MaggotRegionSpool
 	{
 		__state = Acting;
 		HeroController inside = insideHero(__instance);
+		MaggotCharmPerPlayer.LeaveSecond(hc);
 		if (inside != null && hc != null && inside != hc)
 		{
 			return false; // not the one the region tracks
@@ -303,7 +306,12 @@ internal static class MaggotCureWithP1
 			return;
 		}
 		HeroController h2 = Coop.P2Hero();
-		if (h2 == null || __instance == h2 || !h2.cState.isMaggoted)
+		if (h2 == null || __instance == h2)
+		{
+			return;
+		}
+		MaggotCharmPerPlayer.Restore(h2, "P1's bench or respawn");
+		if (!h2.cState.isMaggoted)
 		{
 			return;
 		}
@@ -326,12 +334,37 @@ internal static class MaggotCureP2Bench
 
 	private static void Postfix(HeroController p2)
 	{
-		if (p2 == null || !p2.cState.isMaggoted || !Coop.Bind())
+		if (p2 == null || !Coop.Bind())
+		{
+			return;
+		}
+		MaggotCharmPerPlayer.Restore(p2, "her bench rest");
+		BenchSilk(p2);
+		if (!p2.cState.isMaggoted)
 		{
 			return;
 		}
 		Coop.RunAs(p2, () => p2.SetIsMaggoted(false));
 		Plugin.Log.LogInfo("[Maggots] P2 rested at a bench: P2's maggots cleared");
+	}
+
+	// Once Eva is bound to Hornet (HasBoundCrestUpgrader) a bench rest fills the whole spool; the mod's P2 sit only
+	// does the earlier, partial regeneration.
+	private static void BenchSilk(HeroController p2)
+	{
+		PlayerData pd = PlayerData.instance;
+		if (pd == null || !pd.HasBoundCrestUpgrader)
+		{
+			return;
+		}
+		int before = 0, after = 0;
+		Coop.RunAs(p2, () =>
+		{
+			before = pd.silk;
+			p2.MaxRegenSilkInstant(includeEva: true);
+			after = pd.silk;
+		});
+		Plugin.Log.LogInfo($"[Bench silk] P2 rested with Eva bound: silk {before} -> {after}/{pd.silkMax}");
 	}
 }
 
@@ -366,5 +399,280 @@ internal static class UnMaggotForHero
 			}
 			yield return inner.Current;
 		}
+	}
+}
+
+// The Maggot Charm wears out in PlayerData.MaggotCharmHits (3 = spent), one count for the save: in co-op either player
+// wore out both charms, and maggot water asked for P1's charm when P2 fell in. Here each player has her own count
+// (swapped with the mod's player context, like silk) and the water runs in the context of whoever is in it.
+[HarmonyPatch]
+internal static class MaggotCharmPerPlayer
+{
+	private const int Spent = 3; // as in the game
+	private static int p1Hits, p2Hits;
+	private static bool p2In;
+	private static Coroutine wear;
+	private static MaggotRegion wearRegion;
+	private static HeroController second; // in maggot water while the region tracks the other one
+	private static readonly Action<HeroController> reset =
+		AccessTools.MethodDelegate<Action<HeroController>>(AccessTools.Method(typeof(HeroController), "ResetMaggotCharm"));
+
+	private static System.Reflection.MethodBase TargetMethod()
+	{
+		return AccessTools.Method(AccessTools.TypeByName("SilksongCoop.PlayerContext"), "SwapShared") ?? throw new MissingMethodException("PlayerContext.SwapShared");
+	}
+
+	private static void Postfix(bool toP2)
+	{
+		PlayerData pd = PlayerData.instance;
+		if (pd == null)
+		{
+			p2In = false;
+			return;
+		}
+		if (toP2 == p2In)
+		{
+			return;
+		}
+		p2In = toP2;
+		if (toP2)
+		{
+			p1Hits = pd.MaggotCharmHits;
+			pd.MaggotCharmHits = p2Hits;
+		}
+		else
+		{
+			if (pd.MaggotCharmHits != p2Hits)
+			{
+				p2Hits = pd.MaggotCharmHits;
+				Plugin.Log.LogInfo($"[Maggots] P2's charm wear {p2Hits}/{Spent} (P1's {p1Hits}/{Spent})");
+			}
+			pd.MaggotCharmHits = p1Hits;
+		}
+	}
+
+	// As good as new, as the game does for P1 at a bench or after dying.
+	internal static void Restore(HeroController h, string why)
+	{
+		Coop.RunAs(h, () =>
+		{
+			if (PlayerData.instance == null || PlayerData.instance.MaggotCharmHits == 0)
+			{
+				return;
+			}
+			reset(h);
+			Plugin.Log.LogInfo($"[Maggots] P2's charm restored ({why})");
+		});
+	}
+
+	private static bool Protected() => Gameplay.MaggotCharm.IsEquipped && PlayerData.instance.MaggotCharmHits < Spent;
+
+	// The region tracks one hero; the other one's charm is worn by this.
+	internal static void EnterSecond(MaggotRegion region, HeroController hc)
+	{
+		bool safe = false;
+		Coop.RunAs(hc, () =>
+		{
+			if (Protected())
+			{
+				hc.AddToMaggotCharmTimer(Gameplay.MaggotCharmEnterWaterAddTime);
+				safe = true;
+			}
+			else
+			{
+				hc.SetIsMaggoted(true);
+			}
+		});
+		Plugin.Log.LogInfo($"[Maggots] second player in the same maggot water: {(safe ? "her own charm protects her" : "maggoted")}; the region keeps tracking the first one");
+		if (safe)
+		{
+			LeaveSecond(hc); // left and back before the old routine noticed: never two at once
+			second = hc;
+			wearRegion = region;
+			wear = region.StartCoroutine(WearSecond(hc));
+		}
+	}
+
+	internal static void LeaveSecond(HeroController hc)
+	{
+		if (second == hc)
+		{
+			second = null;
+			if (wear != null && wearRegion != null)
+			{
+				wearRegion.StopCoroutine(wear);
+			}
+			wear = null;
+			wearRegion = null;
+		}
+	}
+
+	private static System.Collections.IEnumerator WearSecond(HeroController hc)
+	{
+		bool worn = false;
+		Action step = () =>
+		{
+			hc.AddToMaggotCharmTimer(Time.deltaTime);
+			if (!Protected())
+			{
+				worn = true;
+				hc.SetIsMaggoted(true);
+			}
+		};
+		yield return null;
+		while (!worn && hc != null && second == hc && hc.cState.swimming)
+		{
+			Coop.RunAs(hc, step);
+			yield return null;
+		}
+		if (second == hc)
+		{
+			second = null;
+			wear = null;
+			wearRegion = null;
+		}
+	}
+
+	internal static void NewP2()
+	{
+		p2Hits = 0;
+		p2In = false;
+		second = null;
+	}
+}
+
+[HarmonyPatch]
+internal static class MaggotCharmNewP2
+{
+	private static System.Reflection.MethodBase TargetMethod()
+	{
+		return AccessTools.Method(AccessTools.TypeByName("SilksongCoop.CoopSilk"), "OnP2Spawned") ?? throw new MissingMethodException("CoopSilk.OnP2Spawned");
+	}
+
+	private static void Postfix() => MaggotCharmPerPlayer.NewP2();
+}
+
+// The water's enter/leave code and its per-frame charm wear, in the context of the hero in the water.
+[HarmonyPatch(typeof(MaggotRegion))]
+internal static class MaggotRegionContext
+{
+	private static void Enter(HeroController hc, out bool entered)
+	{
+		entered = hc != null && Coop.Bind() && Coop.P2Exists() && hc == Coop.P2Hero() && !Coop.InP2();
+		if (entered)
+		{
+			Coop.EnterP2();
+		}
+	}
+
+	[HarmonyPrefix]
+	[HarmonyPatch("OnHeroEnteredWater")]
+	private static void EnteredPrefix(HeroController hc, out bool __state) => Enter(hc, out __state);
+
+	[HarmonyPrefix]
+	[HarmonyPatch("OnHeroExitedWater")]
+	private static void ExitedPrefix(HeroController hc, out bool __state) => Enter(hc, out __state);
+
+	[HarmonyFinalizer]
+	[HarmonyPatch("OnHeroEnteredWater")]
+	private static Exception EnteredFinalizer(bool __state, Exception __exception) => Leave(__state, __exception);
+
+	[HarmonyFinalizer]
+	[HarmonyPatch("OnHeroExitedWater")]
+	private static Exception ExitedFinalizer(bool __state, Exception __exception) => Leave(__state, __exception);
+
+	private static Exception Leave(bool entered, Exception e)
+	{
+		if (entered)
+		{
+			Coop.ExitP2();
+		}
+		return e;
+	}
+
+	[HarmonyPostfix]
+	[HarmonyPatch("HeroInMaggotRegion")]
+	private static void RoutinePostfix(MaggotRegion __instance, ref System.Collections.IEnumerator __result)
+	{
+		HeroController hero = MaggotRegionSpool.Inside(__instance);
+		if (hero != null && Coop.Bind() && Coop.P2Exists())
+		{
+			__result = InContext(__result, __instance, hero);
+		}
+	}
+
+	private static System.Collections.IEnumerator InContext(System.Collections.IEnumerator inner, MaggotRegion region, HeroController hero)
+	{
+		bool more = false;
+		Action step = () => more = inner.MoveNext();
+		while (hero != null)
+		{
+			// The game's routine wears the charm of whoever the region tracks now, not who it started with.
+			HeroController now = MaggotRegionSpool.Inside(region);
+			if (now != null)
+			{
+				hero = now;
+			}
+			if (Coop.P2Exists())
+			{
+				Coop.RunAs(hero, step);
+			}
+			else
+			{
+				step();
+			}
+			if (!more)
+			{
+				yield break;
+			}
+			yield return inner.Current;
+		}
+	}
+}
+
+// Maggots from something that isn't water (the Chef's maggot blob): the FSM action acts on HeroController.instance, P1
+// whenever the blob's own FSM runs, whoever it hit. Here on the player nearest to it. A hero's own FSMs (bind) already
+// run in her context and the bench only clears them.
+[HarmonyPatch]
+internal static class MaggotHitVictim
+{
+	private static System.Reflection.MethodBase TargetMethod()
+	{
+		return AccessTools.Method(AccessTools.TypeByName("HutongGames.PlayMaker.Actions.SetHeroMaggoted") ?? AccessTools.TypeByName("SetHeroMaggoted"), "OnEnter")
+			?? throw new MissingMethodException("SetHeroMaggoted.OnEnter");
+	}
+
+	private static void Prefix(HutongGames.PlayMaker.FsmStateAction __instance, HutongGames.PlayMaker.FsmBool ___Value, out bool __state)
+	{
+		__state = false;
+		GameObject owner = __instance.Owner;
+		if (___Value == null || !___Value.Value || owner == null || !OutOfRoom.Bind() || !Coop.P2Exists() || Coop.InP2())
+		{
+			return;
+		}
+		HeroController h1 = Coop.P1Hero(), h2 = Coop.P2Hero();
+		if (h1 == null || h2 == null || !h2.gameObject.activeInHierarchy || OutOfRoom.DownOrParked(true) || owner.transform.IsChildOf(h1.transform))
+		{
+			return;
+		}
+		Vector2 at = owner.transform.position;
+		float d1 = OutOfRoom.DownOrParked(false) ? float.MaxValue : Vector2.Distance(at, h1.transform.position);
+		float d2 = Vector2.Distance(at, h2.transform.position);
+		bool p2 = d2 < d1;
+		Plugin.Log.LogInfo($"[Maggots] '{owner.name}' throws maggots: on {(p2 ? "P2" : "P1")}, the nearest (P1 {d1:0.0}, P2 {d2:0.0})");
+		if (p2)
+		{
+			Coop.EnterP2();
+			__state = true;
+		}
+	}
+
+	private static Exception Finalizer(bool __state, Exception __exception)
+	{
+		if (__state)
+		{
+			Coop.ExitP2();
+		}
+		return __exception;
 	}
 }
