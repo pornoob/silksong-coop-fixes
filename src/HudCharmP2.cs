@@ -27,6 +27,9 @@ internal static class HudCharmP2
 	private static readonly Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip> restOnComplete = (a, c) => PlayRest();
 	private static readonly Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip> hideOnComplete = (a, c) => a.gameObject.SetActive(false);
 
+	// On screen (also while it goes away): the tool icons make room for it.
+	internal static bool Visible => !failed && anim != null && anim.gameObject.activeSelf;
+
 	// With the root of P2's spool (which destroys the copy).
 	internal static void Reset()
 	{

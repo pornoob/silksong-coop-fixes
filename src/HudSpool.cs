@@ -25,6 +25,7 @@ internal static class HudSpool
 	private static GameObject root;
 	private static Transform spool, tools;
 	private static Transform p1Spool, p1Tools;
+	private static PositionRelativeTo p1ToolsPlace;
 	private static SilkSpool p1SilkSpool;
 	private static Transform chunkParent, capR, capRAnchored, seg1, frame;
 	private static GameObject chunkTemplate;
@@ -1067,6 +1068,9 @@ internal static class HudSpool
 		eatenChunk = -1;
 		eatenEffect = null; // destroyed with the root
 		HudCharmP2.Reset();
+		nestAnim = null;
+		nestOn = false;
+		p1ToolsPlace = null;
 		idleLib = null;
 		p1ChunkParentT = null;
 		maggotKind.Clear();
@@ -1217,7 +1221,15 @@ internal static class HudSpool
 			am = AllocDiag.Begin();
 		}
 		ApplyOwnSpoolParts(ext, basic);
-		HudCharmP2.Tick(root.transform, holder.transform, p1Spool, capRAnchored ?? capR, delta, ext);
+		Transform cap = capRAnchored != null ? capRAnchored : capR;
+		HudCharmP2.Tick(root.transform, holder.transform, p1Spool, cap, delta, ext);
+		if (cap != null && p1ToolsPlace != null)
+		{
+			// The icons start after P2's own spool, extender and wreath (PositionRelativeTo on P1's), not where P1's leave room.
+			Vector3 at = tools.position;
+			at.x = cap.position.x + (p1ToolsPlace.Offset.x + (ext ? 0.45f : 0f) + (HudCharmP2.Visible ? 1.2f : 0f)) * p1Spool.lossyScale.x;
+			tools.position = at;
+		}
 		SyncSlots();
 		for (int i = 0; i < toolIcons.Count; i++)
 		{
@@ -1267,6 +1279,7 @@ internal static class HudSpool
 		string framePath = PathFrom(p1Spool, p1Frame.transform);
 
 		spool = Clone(p1Spool, "P2 Spool");
+		p1ToolsPlace = p1Tools.GetComponent<PositionRelativeTo>();
 		tools = Clone(p1Tools, "P2 Tool Icons");
 		chunkParent = Find(spool, chunkPath);
 		capR = Find(spool, capRPath);
@@ -1477,6 +1490,54 @@ internal static class HudSpool
 		return parts;
 	}
 
+	private static tk2dSpriteAnimator nestAnim;
+	private static bool nestOn;
+	private static readonly Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip> nestLoop = (a, clip) => PlayNest(a, "Maggot Orb Loop", null);
+
+	// The maggot nest on P2's crest frame: P2's own maggots, with the game's clips (FSM 'Maggot Effect' on P1's: Appear, Loop
+	// while she has them, Disappear). Copying P1's picture only worked while P1 had maggots too; before that P2's nest
+	// showed whatever the copy was made with.
+	private static void SyncNest(Transform o, Transform c)
+	{
+		HeroController h2 = Coop.Bind() && Coop.P2Exists() ? Coop.P2Hero() : null;
+		bool m = h2 != null && h2.cState.isMaggoted;
+		if (nestAnim == null)
+		{
+			var p1 = o.GetComponent<tk2dSpriteAnimator>();
+			if (p1 == null || p1.Library == null)
+			{
+				c.gameObject.SetActive(false);
+				return;
+			}
+			nestAnim = c.GetComponent<tk2dSpriteAnimator>() ?? c.gameObject.AddComponent<tk2dSpriteAnimator>();
+			nestAnim.Library = p1.Library;
+			nestOn = false;
+			c.gameObject.SetActive(false);
+		}
+		if (m && !nestOn)
+		{
+			c.gameObject.SetActive(true);
+			var mr = c.GetComponent<MeshRenderer>();
+			if (mr != null) mr.enabled = true;
+			PlayNest(nestAnim, "Maggot Orb Appear", nestLoop);
+		}
+		else if (!m && nestOn)
+		{
+			PlayNest(nestAnim, "Maggot Orb Disappear", hideOnComplete);
+		}
+		else if (m && !nestAnim.Playing)
+		{
+			PlayNest(nestAnim, "Maggot Orb Loop", null);
+		}
+		nestOn = m;
+	}
+
+	private static void PlayNest(tk2dSpriteAnimator a, string clip, Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip> then)
+	{
+		a.AnimationCompleted = then;
+		a.Play(clip);
+	}
+
 	private static bool UnderMaggots(Transform t)
 	{
 		for (; t != null; t = t.parent)
@@ -1531,24 +1592,7 @@ internal static class HudSpool
 			}
 			if (maggots == IsMaggots)
 			{
-				// The maggot nest on the crest frame: P2's shows P2's maggots, not P1's (it was mirrored from P1).
-				HeroController h2 = Coop.Bind() && Coop.P2Exists() ? Coop.P2Hero() : null;
-				bool m = h2 != null && h2.cState.isMaggoted;
-				if (c.gameObject.activeSelf != m)
-				{
-					c.gameObject.SetActive(m);
-				}
-				var mmr = c.GetComponent<MeshRenderer>();
-				if (mmr != null)
-				{
-					mmr.enabled = m;
-				}
-				var mo = o.GetComponent<tk2dBaseSprite>();
-				var mc = c.GetComponent<tk2dBaseSprite>();
-				if (m && mo != null && mc != null && o.gameObject.activeInHierarchy && (mc.Collection != mo.Collection || mc.spriteId != mo.spriteId))
-				{
-					mc.SetSprite(mo.Collection, mo.spriteId);
-				}
+				SyncNest(o, c);
 				continue;
 			}
 			string orbPath = orbMode >= 0 ? OrbPiece(o) : null;
