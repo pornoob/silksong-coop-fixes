@@ -90,6 +90,7 @@ public class Plugin : BaseUnityPlugin
 		FishingFix.Enabled = Config.Bind("Fixes", "P2CanFish", true, "P2's Linecaster lure talks to P2: nibbles and bites reach P2's rod instead of going to P1 (P2 never got a bite).");
 		FishingDiag.Enabled = Config.Bind("Diagnostics", "FishingLog", false, "Log what each player's Linecaster does while fishing ([Fishing] lines). Changes nothing in the game.");
 		UpdraftFix.Enabled = Config.Bind("Fixes", "P1UpdraftStateEnds", true, "P1 stops being treated as inside an updraft (gliding/floating) once her body is out of every updraft of the room. The count got stuck when she died to a hazard inside one and came back next to P2. Also lifts P1 when she is in an updraft whose single lift call went to P2 (clam shells).");
+		BenchSilkFix.Enabled = Config.Bind("Fixes", "P2BenchSilkWithEva", true, "Once Eva is bound to Hornet (Sylphsong), P2 resting at a bench gets her silk back little by little under the same glow as P1, until she gets up or is full. Before Eva is bound nothing changes. Off: P2 only gets the small regeneration every bench gives.");
 		BoatSeatFix.Enabled = Config.Bind("Fixes", "P2SeatFollowsBench", true, "P2 sitting on a bench that moves (the raft, up and down with the tide) moves with it. Off: she stays where the bench was when she sat down.");
 		BellBeastRangeP2Patch.Enabled = Config.Bind("Fixes", "BellBeastSeesP2", true, "The Bell Beast (fast travel) notices P2 standing next to it, not only P1. Off: with P1 away from the beast, P2's 'Travel' press does nothing.");
 		CogStay.Enabled = Config.Bind("Fixes", "CogHitsP2Inside", true, "Spinning cog blades only look at the moment a hero enters them. When the game misses that moment for P2 she can stand inside the blade unhurt. On: if P2's hit box stays inside a cog with no touch from the game, the game's own touch is run again ([Cog stay] in the log).");
@@ -254,6 +255,7 @@ public class Plugin : BaseUnityPlugin
 		Run("Bell ride", BellRider.Tick);
 		Run("Float fix", FloatFix.Tick);
 		Run("Updraft fix", UpdraftFix.Tick);
+		Run("Bench silk", BenchSilkFix.Tick);
 		Run("Fishing fix", FishingFix.Tick);
 		Run("Fishing diag", FishingDiag.Tick);
 		Run("Inventory fix", P2MapShortcutPatch.Tick);

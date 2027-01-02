@@ -339,32 +339,12 @@ internal static class MaggotCureP2Bench
 			return;
 		}
 		MaggotCharmPerPlayer.Restore(p2, "her bench rest");
-		BenchSilk(p2);
 		if (!p2.cState.isMaggoted)
 		{
 			return;
 		}
 		Coop.RunAs(p2, () => p2.SetIsMaggoted(false));
 		Plugin.Log.LogInfo("[Maggots] P2 rested at a bench: P2's maggots cleared");
-	}
-
-	// Once Eva is bound to Hornet (HasBoundCrestUpgrader) a bench rest fills the whole spool; the mod's P2 sit only
-	// does the earlier, partial regeneration.
-	private static void BenchSilk(HeroController p2)
-	{
-		PlayerData pd = PlayerData.instance;
-		if (pd == null || !pd.HasBoundCrestUpgrader)
-		{
-			return;
-		}
-		int before = 0, after = 0;
-		Coop.RunAs(p2, () =>
-		{
-			before = pd.silk;
-			p2.MaxRegenSilkInstant(includeEva: true);
-			after = pd.silk;
-		});
-		Plugin.Log.LogInfo($"[Bench silk] P2 rested with Eva bound: silk {before} -> {after}/{pd.silkMax}");
 	}
 }
 
