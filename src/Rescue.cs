@@ -164,7 +164,8 @@ internal static class Rescue
 			return;
 		}
 		frozenFor += Time.unscaledDeltaTime;
-		if (frozenFor < 1.5f)
+		// P2 just back from a hazard death with P1 down: nobody else releases the worm's freeze, and she must see where she is.
+		if (frozenFor < (p1Down_ && Time.unscaledTime - P2ReturnedAt < 4f ? 0.25f : 1.5f))
 		{
 			return;
 		}
@@ -183,6 +184,8 @@ internal static class Rescue
 		}
 		Plugin.Log.LogInfo($"[Rescue] camera was frozen with nobody dying or in a cutscene ({before}; P1 down {p1Down_}); unfrozen -> mode {cc.mode}, target {(t != null ? t.mode.ToString() : "none")}, lock zone {(locked ? cc.CurrentLockArea.name : "none")}");
 	}
+
+	internal static float P2ReturnedAt = -100f;
 
 	private static bool Off(HeroController h)
 	{

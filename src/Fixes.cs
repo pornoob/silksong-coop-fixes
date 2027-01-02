@@ -421,11 +421,28 @@ internal static class SafeSpot
 		{
 			return false;
 		}
-		// Ground still below (a platform or breakable floor she stood on may be gone): terrain under the body's centre
-		// within the body's half height plus a little (the mod's ground mask).
+		return GroundBelow(h, pos) != null;
+	}
+
+	// Ground still below (a platform or breakable floor she stood on may be gone): terrain under the body's centre
+	// within the body's half height plus a little (the mod's ground mask).
+	private static Collider2D GroundBelow(HeroController h, Vector3 pos)
+	{
 		Collider2D body = h != null ? h.GetComponent<Collider2D>() : null;
 		float reach = (body != null && body.enabled ? h.transform.position.y - body.bounds.min.y : 1.3f) + 0.5f;
-		return Physics2D.Raycast(pos, Vector2.down, Mathf.Clamp(reach, 0.5f, 3.5f), 8448).collider != null;
+		var filter = new ContactFilter2D();
+		filter.SetLayerMask(8448);
+		filter.useTriggers = false; // layer 13 is full of triggers (camera zones, alert ranges): no ground
+		return Physics2D.Raycast(pos, Vector2.down, filter, floorHits, Mathf.Clamp(reach, 0.5f, 3.5f)) > 0 ? floorHits[0].collider : null;
+	}
+
+	// Footings that killed the player put on them (a platform that gives way over quicksand): not used again in this scene.
+	private static readonly List<Vector3> bad = new List<Vector3>();
+
+	public static void Forget(Vector3 pos)
+	{
+		recent.RemoveAll(r => Vector2.Distance(r, pos) <= 1.5f);
+		bad.Add(pos);
 	}
 
 	private static bool GoodFooting(HeroController h)
@@ -448,6 +465,7 @@ internal static class SafeSpot
 			{
 				recentScene = scene;
 				recent.Clear();
+				bad.Clear();
 				buriedFor = 0f;
 				lastFootSet[0] = lastFootSet[1] = false;
 			}
@@ -467,7 +485,7 @@ internal static class SafeSpot
 						lastFoot[k] = p;
 						lastFootSet[k] = true;
 					}
-					if (!recent.Exists(r => Vector2.Distance(r, p) <= 1.5f))
+					if (!recent.Exists(r => Vector2.Distance(r, p) <= 1.5f) && !bad.Exists(r => Vector2.Distance(r, p) <= 1.5f))
 					{
 						recent.Add(p);
 						if (recent.Count > 40)
@@ -478,6 +496,7 @@ internal static class SafeSpot
 				}
 			}
 		}
+		P2ReturnPatch.TrackFooting(p2);
 		// Buried: a living, controllable player whose body overlaps solid terrain for 1 s goes to the last safe footing.
 		HeroController stuck = null;
 		for (int k = 0; k < 2; k++) // not foreach over new[] { p1, p2 }: a new array every frame
@@ -507,8 +526,10 @@ internal static class SafeSpot
 
 	// The remembered safe footing closest to near, still free of terrain and danger. With sameSideAs, only footings
 	// with no closed arena gate between them and that point: a footing from before the fight may be outside the
-	// arena, and the mod then takes the other player out there too (Dock_09, 2027-01-02).
-	public static bool Nearest(HeroController h, Vector3 near, out Vector3 pos, Vector3? sameSideAs = null)
+	// arena, and the mod then takes the other player out there too (Dock_09, 2027-01-02). The ground must still be there:
+	// Coral_24's coral platforms break, and P2 fell from a remembered one onto the sand worm 8 times in a row. With
+	// preferFirm, a footing on something that moves or breaks (an Animator or a body of its own) only if there is no other.
+	public static bool Nearest(HeroController h, Vector3 near, out Vector3 pos, Vector3? sameSideAs = null, bool preferFirm = false)
 	{
 		pos = Vector3.zero;
 		if (recentScene != UnityEngine.SceneManagement.SceneManager.GetActiveScene().name)
@@ -524,7 +545,17 @@ internal static class SafeSpot
 			{
 				continue;
 			}
+			Collider2D ground = GroundBelow(h, p);
+			if (ground == null)
+			{
+				continue;
+			}
 			float d = Vector2.Distance(p, near);
+			if (preferFirm && ((ground.attachedRigidbody != null && ground.attachedRigidbody.bodyType != RigidbodyType2D.Static)
+				|| ground.GetComponentInParent<Animator>() != null))
+			{
+				d += 10000f;
+			}
 			if (d < best && (sameSideAs == null || !GateLockout.Between(sameSideAs.Value, p)))
 			{
 				best = d;
@@ -799,6 +830,17 @@ internal static class P2ReturnPatch
 	private static Vector3 before;
 	private static float lastTime = -100f;
 	private static Vector3 lastSpot;
+	private static Vector3 lastSafe;
+	private static float lastSafeTime = -100f, stoodFor;
+
+	// Every frame, from SafeSpot.Track: how long P2 has stood on the footing she was put on.
+	internal static void TrackFooting(HeroController p2)
+	{
+		if (Time.unscaledTime - lastSafeTime < 6f && p2 != null && p2.cState.onGround && Vector2.Distance(p2.transform.position, lastSafe) < 1.5f)
+		{
+			stoodFor += Time.deltaTime;
+		}
+	}
 
 	private static MethodBase TargetMethod()
 	{
@@ -877,6 +919,17 @@ internal static class P2ReturnPatch
 			lastSpot = at;
 			HeroController p1 = HeroController.UnsafeInstance;
 			bool down = p1Down();
+			if (down)
+			{
+				Rescue.P2ReturnedAt = now;
+			}
+			// Brought back again without ever having stood a second on the footing she was given (she fell through): no good.
+			if (now - lastSafeTime < 6f && stoodFor < 1f)
+			{
+				SafeSpot.Forget(lastSafe);
+				Plugin.Log.LogInfo($"[Hazard fix] footing {lastSafe} given up: P2 never stood on it, brought back again {now - lastSafeTime:0.0}s later from {before}");
+			}
+			lastSafeTime = -100f;
 			// P1 riding a cage lift: the cage's own crusher (under its floor) is no danger to a spot inside the cage.
 			LiftControl lift = down ? null : SafeSpot.LiftUnder(p1);
 			string danger = SafeSpot.Danger(at, lift);
@@ -919,7 +972,8 @@ internal static class P2ReturnPatch
 			{
 				return;
 			}
-			if (!SafeSpot.Nearest(p2, near, out Vector3 safe, side))
+			if (!SafeSpot.Nearest(p2, near, out Vector3 safe, side, down)
+				&& !(down && SafeSpot.GetRoomRespawn(out safe) && !GateLockout.Between(side, safe)))
 			{
 				Plugin.Log.LogInfo($"[Hazard fix] P2 stays at {at} ({why}): no safe footing known on that side");
 				return;
@@ -932,6 +986,9 @@ internal static class P2ReturnPatch
 				rb.linearVelocity = Vector2.zero;
 			}
 			lastSpot = safe;
+			lastSafe = safe;
+			lastSafeTime = now;
+			stoodFor = 0f;
 			Plugin.Log.LogInfo($"[Hazard fix] P2 goes to a safe footing {safe} instead of {at} ({why}; the footing nearest {nearWhat} {near})");
 		}
 		catch (Exception e)
