@@ -808,6 +808,10 @@ internal static class SlideFix
 			{
 				OutOfRoom.WarpTo(arg);
 			}
+			else if (string.Equals(cmd, "heal", StringComparison.OrdinalIgnoreCase))
+			{
+				OutOfRoom.Heal(arg);
+			}
 			else
 			{
 				Plugin.Log.LogInfo($"[Command] not understood: '{text}'");

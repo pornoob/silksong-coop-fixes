@@ -464,6 +464,31 @@ internal static class OutOfRoom
 		return hit;
 	}
 
+	// "heal p2": P2's masks full (P1's stay as they are), through the mod's own debug tool.
+	internal static void Heal(string arg)
+	{
+		GameManager gm = GameManager.instance;
+		if (!string.Equals(arg, "p2", StringComparison.OrdinalIgnoreCase))
+		{
+			Plugin.Log.LogInfo($"[Command] heal: not understood '{arg}' (heal p2)");
+			return;
+		}
+		if (!Bind() || !Coop.P2Exists() || p2Parked() || p2Down() || gm == null || gm.GameState != GlobalEnums.GameState.PLAYING || gm.IsInSceneTransition)
+		{
+			Plugin.Log.LogInfo("[Command] heal p2: not now (no P2 standing, paused or in a transition)");
+			return;
+		}
+		Type tools = AccessTools.TypeByName("SilksongCoop.DebugTools");
+		var run = tools != null ? AccessTools.Method(tools, "RefillP2Health", Type.EmptyTypes) : null;
+		if (run == null)
+		{
+			Plugin.Log.LogInfo("[Command] heal p2: this version of the co-op mod can't do it");
+			return;
+		}
+		run.Invoke(null, null);
+		Plugin.Log.LogInfo("[Command] heal p2: asked the mod (its own [Debug] line says the result)");
+	}
+
 	// "warp SCENE GATE": both players to another room, through the mod's own debug warp (it checks the scene and the gate).
 	internal static void WarpTo(string arg)
 	{
