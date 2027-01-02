@@ -99,6 +99,7 @@ internal static class HudClone
 			frame = null;
 			masks.Clear();
 			maskIdle.Clear();
+			maskAnims.Clear();
 			frameCrest = null;
 		}
 		p1Masks.Clear();
@@ -158,6 +159,7 @@ internal static class HudClone
 			{
 				root.SetActive(false);
 			}
+			StopMaskAnims();
 			HudSpool.Hide();
 			return false;
 		}
@@ -191,6 +193,7 @@ internal static class HudClone
 		{
 			masks.Add(NewSprite("P2 Mask " + (masks.Count + 1), p1Mask, p1Mask.Collection, fullMaskId));
 		}
+		AnimateMasks(health, max);
 		for (int i = 0; i < masks.Count; i++)
 		{
 			tk2dSprite s = masks[i];
@@ -204,8 +207,15 @@ internal static class HudClone
 			s.transform.position = c;
 			s.transform.localScale = p1Mask.transform.lossyScale;
 			bool isBlue = i >= max;
+			if (!isBlue && MaskAnimating(i))
+			{
+				s.color = Color.white;
+				MirrorIdle(i, s, null);
+				continue;
+			}
 			bool full = isBlue || i < health;
 			tk2dBaseSprite look = isBlue ? null : P1MaskLook(full);
+			if (!full && look == null && restEmpty.Coll == null) EmptyFromClip();
 			MaskLook cached = full ? restFull : restEmpty;
 			if (look != null)
 			{
@@ -275,6 +285,77 @@ internal static class HudClone
 		if (diag) AllocDiag.End("HudSpool", am);
 		frame.gameObject.SetActive(!HudSpool.Active);
 		return true;
+	}
+
+	// P2's masks break and refill with the game's clips (FSM 'health_display' on each of P1's masks: 'Health Break' when
+	// lost, 'Health Refill' when healed). At rest they show P1's look again.
+	private static readonly List<(tk2dSpriteAnimator anim, float until)> maskAnims = new List<(tk2dSpriteAnimator anim, float until)>();
+	private static int animHealth = -1, animMax = -1;
+
+	private static void StopMaskAnims()
+	{
+		animHealth = -1; // what changes while hidden isn't animated
+		for (int i = 0; i < maskAnims.Count; i++)
+		{
+			if (maskAnims[i].until <= 0f) continue;
+			if (maskAnims[i].anim != null) maskAnims[i].anim.Stop();
+			maskAnims[i] = (maskAnims[i].anim, 0f);
+		}
+	}
+
+	private static void AnimateMasks(int health, int max)
+	{
+		int from = animHealth;
+		bool known = from >= 0 && animMax == max;
+		animHealth = health;
+		animMax = max;
+		if (!known || from == health) return;
+		tk2dSpriteAnimationClip clip = MaskClip(health < from ? "Health Break" : "Health Refill");
+		if (clip == null) return;
+		for (int i = Mathf.Min(from, health); i < Mathf.Max(from, health) && i < masks.Count; i++)
+		{
+			while (maskAnims.Count <= i) maskAnims.Add((null, 0f));
+			tk2dSpriteAnimator a = maskAnims[i].anim;
+			if (a == null)
+			{
+				a = masks[i].GetComponent<tk2dSpriteAnimator>() ?? masks[i].gameObject.AddComponent<tk2dSpriteAnimator>();
+				a.Library = p1Mask.GetComponent<tk2dSpriteAnimator>().Library;
+			}
+			masks[i].gameObject.SetActive(true);
+			var r = masks[i].GetComponent<Renderer>();
+			if (r != null) r.enabled = true;
+			a.Stop();
+			a.Play(clip);
+			maskAnims[i] = (a, Time.unscaledTime + 3f); // never longer than this, whatever the clip does
+		}
+	}
+
+	private static bool MaskAnimating(int i)
+	{
+		if (i >= maskAnims.Count || maskAnims[i].until <= 0f) return false;
+		tk2dSpriteAnimator a = maskAnims[i].anim;
+		if (a != null && a.Playing && Time.unscaledTime < maskAnims[i].until) return true;
+		if (a != null) a.Stop();
+		maskAnims[i] = (a, 0f);
+		return false;
+	}
+
+	// The game's own choice of clip (Steel Soul has its own).
+	private static tk2dSpriteAnimationClip MaskClip(string name)
+	{
+		var a = p1Mask.GetComponent<tk2dSpriteAnimator>();
+		if (a == null || a.Library == null) return null;
+		var proxy = p1Mask.GetComponent<SteelSoulAnimProxy>();
+		return proxy != null ? proxy.GetClip(name) : a.Library.GetClipByName(name);
+	}
+
+	// P1 hasn't lost a mask yet, so there is no empty one to copy: the last frame of the game's 'Health Empty'.
+	private static void EmptyFromClip()
+	{
+		tk2dSpriteAnimationClip clip = MaskClip("Health Empty");
+		if (clip == null || clip.frames == null || clip.frames.Length == 0) return;
+		var f = clip.frames[clip.frames.Length - 1];
+		if (f.spriteCollection != null) restEmpty = new MaskLook { Coll = f.spriteCollection, Id = f.spriteId, BaseOn = true };
 	}
 
 	private struct MaskLook
