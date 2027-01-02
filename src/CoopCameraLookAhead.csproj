@@ -28,6 +28,10 @@
   <Reference Include="PlayMaker"><HintPath>$(Managed)/PlayMaker.dll</HintPath><Private>false</Private></Reference>
   <Reference Include="UnityEngine.UI"><HintPath>$(Managed)/UnityEngine.UI.dll</HintPath><Private>false</Private></Reference>
   <Reference Include="UnityEngine.UIModule"><HintPath>$(Managed)/UnityEngine.UIModule.dll</HintPath><Private>false</Private></Reference>
+  <Reference Include="UnityEngine.VideoModule"><HintPath>$(Managed)/UnityEngine.VideoModule.dll</HintPath><Private>false</Private></Reference>
+  <Reference Include="TeamCherry.Cinematics"><HintPath>$(Managed)/TeamCherry.Cinematics.dll</HintPath><Private>false</Private></Reference>
   <Reference Include="UnityEngine.AudioModule"><HintPath>$(Managed)/UnityEngine.AudioModule.dll</HintPath><Private>false</Private></Reference>
+  <EmbeddedResource Include="data/ride-normal.bin" LogicalName="ride-normal.bin" />
+  <EmbeddedResource Include="data/ride-children.bin" LogicalName="ride-children.bin" />
   </ItemGroup>
 </Project>

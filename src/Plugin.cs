@@ -93,6 +93,8 @@ public class Plugin : BaseUnityPlugin
 		BenchSilkFix.Enabled = Config.Bind("Fixes", "P2BenchSilkWithEva", true, "Once Eva is bound to Hornet (Sylphsong), P2 resting at a bench gets her silk back little by little under the same glow as P1, until she gets up or is full. Before Eva is bound nothing changes. Off: P2 only gets the small regeneration every bench gives.");
 		BoatSeatFix.Enabled = Config.Bind("Fixes", "P2SeatFollowsBench", true, "P2 sitting on a bench that moves (the raft, up and down with the tide) moves with it. Off: she stays where the bench was when she sat down.");
 		BellBeastRangeP2Patch.Enabled = Config.Bind("Fixes", "BellBeastSeesP2", true, "The Bell Beast (fast travel) notices P2 standing next to it, not only P1. Off: with P1 away from the beast, P2's 'Travel' press does nothing.");
+		BellRideP2.Enabled = Config.Bind("Fixes", "BellRideShowsP2", true, "In co-op P2 rides the Bell Beast too: she is drawn on the travel video, seated behind P1. Off or alone: the game's own ride.");
+		BellRideP2.Melody = Config.Bind("Fixes", "BellRideMelody", true, "With BellRideShowsP2: P2 softly plays the Needolin tune for the beast during the ride.");
 		CogStay.Enabled = Config.Bind("Fixes", "CogHitsP2Inside", true, "Spinning cog blades only look at the moment a hero enters them. When the game misses that moment for P2 she can stand inside the blade unhurt. On: if P2's hit box stays inside a cog with no touch from the game, the game's own touch is run again ([Cog stay] in the log).");
 		InkFix.Enabled = Config.Bind("Fixes", "InkEndsForBoth", true, "The ink status (Sea of Sorrow) runs on one timer that only remembers the last hero inked: when both get inked, the first one stays black and dripping for good. On: the timer ends the ink on every inked hero, and a hero left black with no ink timer running is cleared ([Ink] in the log).");
 		P2OwnTint.Enabled = Config.Bind("Fixes", "P2KeepsColourOnOwnSprites", true, "Hornet sprites drawn from P2's own objects (e.g. while fishing with the Linecaster) get P2's colours too. Off: only P2's main body is recoloured.");
@@ -154,6 +156,7 @@ public class Plugin : BaseUnityPlugin
 			HudClone.LateTick();
 		}
 		Run("P2 light", P2Light.LateTick);
+		Run("Bell ride P2", BellRideP2.LateTick);
 		Run("Inverse mask", InverseMaskFix.LateTick);
 		Run("Stand-in tint", StandInTint.LateTick);
 		Run("P2 own tint", P2OwnTint.LateTick);
