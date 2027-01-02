@@ -26,6 +26,10 @@ para *Hollow Knight: Silksong* (GOG 1.0.30000). No reemplaza al mod: lo parchea 
 - **Entregas de los mensajeros (opcional, apagado):** `Comfort.DeliveriesDontBreak` hace que el encargo no se dañe por golpes ni por tiempo.
 - **Agua y planeo:** vigilantes para no quedar trabadas.
 - **Bestia Campana:** las dos montadas durante el viaje; P2 puede pedirlo aunque P1 esté lejos (`Fixes.BellBeastSeesP2`).
+- **Agarres que matan y salas de recuerdo:** si un enemigo agarra a P1 (ladrones de rosarios) ya no arrastra a P2, y si P1 muere ahí va al capullo en vez de morir las dos (`Fixes.EnemyGrabIsNoCutscene`, `Fixes.CocoonInMemoryRooms`).
+- **Aguas con gusanos:** cada jugadora gasta su propio amuleto; el HUD de P2 muestra su corona, su nido y su seda carcomida. Nadar quieta más de 20 s ya no la suelta.
+- **Banco con Eva:** la seda de P2 se llena poco a poco como la de P1 (`Fixes.P2BenchSilkWithEva`).
+- **Regreso tras un peligro:** dentro de la arena si las compuertas están cerradas; con P1 en el capullo, solo a suelo que siga ahí y lejos de los bordes.
 - **Viaje en la Bestia Campana:** P2 sale en el video del viaje, sentada detrás de P1 y tocando el Needolin, con sus colores (`Fixes.BellRideShowsP2`; melodía: `Fixes.BellRideMelody`). Usa los sprites y el sonido que el juego ya tiene cargados.
 - **Compuertas de jefes:** si una cae primero al foso, la otra llega con ella antes de quedar encerrada fuera (`Fixes.GateLockout`).
 - **Agarres (Swamp Barnacle):** el agarre es de quien tocó la lengua, que se suelta con su propio mando (`Fixes.GrabBelongsToToucher`).
