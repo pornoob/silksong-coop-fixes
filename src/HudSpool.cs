@@ -707,6 +707,59 @@ internal static class HudSpool
 		return restOnComplete[v] ??= (a, clip) => { var idle = RestClip(a, v, chunkGlow.TryGetValue(a.gameObject, out bool g) && g); if (idle != null) a.Play(idle); };
 	}
 
+	// While P2 has maggots they eat her last thread (the game takes 1 silk every 7 s out of the water, faster in it). The
+	// game shows it on that thread with the "acid use" clip and a particle effect (SilkSpool.AddUsing(Maggot) ->
+	// SilkChunk.SetUsing), but the mod drops P2's AddUsing so that P1's spool isn't marked, so hers is drawn here.
+	private const string ClipEaten = "SilkChunk Acid Use";
+	private static readonly string[] clipDownEaten = { "SilkChunk Down Acid1", "SilkChunk Down Acid2", "SilkChunk Down Acid3" };
+	private static int eatenChunk = -1;
+	private static PlayParticleEffects eatenEffect;
+	private static bool eatenEffectBroken, loggedEaten;
+
+	private static void EatenThread(int silk)
+	{
+		HeroController h2 = Coop.Bind() && Coop.P2Exists() ? Coop.P2Hero() : null;
+		eatenChunk = h2 != null && h2.cState.isMaggoted && silk > 0 && silk <= chunks.Count ? silk - 1 : -1;
+		if (eatenEffectBroken)
+		{
+			return;
+		}
+		try
+		{
+			if (eatenChunk < 0)
+			{
+				if (eatenEffect != null && eatenEffect.IsPlaying()) eatenEffect.StopParticleSystems();
+				return;
+			}
+			if (eatenEffect == null)
+			{
+				silkChunkPrefab ??= AccessTools.Field(typeof(SilkSpool), "silkChunkPrefab");
+				var prefab = (GameObject)silkChunkPrefab.GetValue(p1SilkSpool);
+				SilkChunk thread = prefab != null ? prefab.GetComponent<SilkChunk>() : null;
+				var source = thread != null ? (PlayParticleEffects)AccessTools.Field(typeof(SilkChunk), "maggotUseEffect").GetValue(thread) : null;
+				if (source == null)
+				{
+					eatenEffectBroken = true;
+					return;
+				}
+				eatenEffect = UnityEngine.Object.Instantiate(source, chunkParent, false);
+				eatenEffect.name = "P2 Maggot Use Effect";
+			}
+			eatenEffect.transform.localPosition = ChunkSpot(eatenChunk) + new Vector3(0f, 0f, -1f);
+			if (!eatenEffect.IsPlaying()) eatenEffect.PlayParticleSystems();
+			if (!loggedEaten)
+			{
+				loggedEaten = true;
+				Plugin.Log.LogInfo("[HUD spool] maggots eating P2's silk: shown on her last thread (logged once)");
+			}
+		}
+		catch (Exception e)
+		{
+			eatenEffectBroken = true;
+			Plugin.Log.LogWarning("[HUD spool] maggot particles for P2's thread unavailable: " + e.Message);
+		}
+	}
+
 	private static readonly Action<tk2dSpriteAnimator, tk2dSpriteAnimationClip> hideOnComplete = (a, clip) => a.gameObject.SetActive(false);
 	private static bool loggedChunk;
 	private static readonly Dictionary<GameObject, bool> chunkOn = new Dictionary<GameObject, bool>();
@@ -785,7 +838,7 @@ internal static class HudSpool
 			if (h2 != null && h2.cState.isMaggoted)
 			{
 				Color m = chunkMaggotedColor(tintTemplate);
-				bool glow = chunkGlow.TryGetValue(c, out bool g) && g;
+				bool glow = chunkGlow.TryGetValue(c, out bool g) && g && !(eatenChunk >= 0 && eatenChunk < chunks.Count && chunks[eatenChunk] == c);
 				colour = glow ? Color.Lerp(m, chunkRegularTint(tintTemplate), chunkBindableLerp(tintTemplate)) : m;
 			}
 			else
@@ -891,7 +944,8 @@ internal static class HudSpool
 		}
 		else if (!want && on)
 		{
-			var down = an.Library.GetClipByName(clipDown[v]);
+			bool wasEaten = an.CurrentClip != null && an.CurrentClip.name == ClipEaten;
+			var down = (wasEaten ? an.Library.GetClipByName(clipDownEaten[v]) : null) ?? an.Library.GetClipByName(clipDown[v]);
 			if (down != null && c.activeInHierarchy)
 			{
 				an.AnimationCompleted = hideOnComplete;
@@ -910,7 +964,17 @@ internal static class HudSpool
 			// that matches the glow (enough silk to bind or not).
 			bool stuck = !an.Playing || (cur.StartsWith("SilkChunk Up") && an.ClipTimeSeconds > 1.5f);
 			bool wrongRest = rest != null && cur != rest.name && (cur.StartsWith("SilkChunk Idle") || cur.StartsWith("SilkChunk Glow"));
-			if (rest != null && (stuck || wrongRest)) an.Play(rest);
+			var eaten = i == eatenChunk ? an.Library.GetClipByName(ClipEaten) : null;
+			if (eaten != null)
+			{
+				// As in the game, once its "Up" is over; played once per thread, whatever its wrap mode.
+				if (cur != ClipEaten && (stuck || !cur.StartsWith("SilkChunk Up")))
+				{
+					an.AnimationCompleted = null;
+					an.Play(eaten);
+				}
+			}
+			else if (rest != null && (stuck || wrongRest || cur == ClipEaten)) an.Play(rest);
 		}
 		chunkOn[c] = want;
 	}
@@ -1000,6 +1064,8 @@ internal static class HudSpool
 		rings.Clear();
 		ringsBg.Clear();
 		chunkOn.Clear();
+		eatenChunk = -1;
+		eatenEffect = null; // destroyed with the root
 		idleLib = null;
 		p1ChunkParentT = null;
 		maggotKind.Clear();
@@ -1085,6 +1151,7 @@ internal static class HudSpool
 			}
 			chunks.Add(c);
 		}
+		EatenThread(silk);
 		for (int i = 0; i < chunks.Count; i++)
 		{
 			chunks[i].transform.localPosition = ChunkSpot(i);
