@@ -436,6 +436,19 @@ internal static class SafeSpot
 		return Physics2D.Raycast(pos, Vector2.down, filter, floorHits, Mathf.Clamp(reach, 0.5f, 3.5f)) > 0 ? floorHits[0].collider : null;
 	}
 
+	// No ground 2 units to that side at about the same height, and no wall before it.
+	private static bool Drop(HeroController h, Vector3 p, float side)
+	{
+		var filter = new ContactFilter2D();
+		filter.SetLayerMask(8448);
+		filter.useTriggers = false;
+		if (Physics2D.Raycast(p, new Vector2(side, 0f), filter, floorHits, 2f) > 0)
+		{
+			return false;
+		}
+		return GroundBelow(h, p + new Vector3(2f * side, 0f, 0f)) == null;
+	}
+
 	// Footings that killed the player put on them (a platform that gives way over quicksand): not used again in this scene.
 	private static readonly List<Vector3> bad = new List<Vector3>();
 
@@ -555,6 +568,11 @@ internal static class SafeSpot
 				|| ground.GetComponentInParent<Animator>() != null))
 			{
 				d += 10000f;
+			}
+			// Beside a drop she may step off before seeing where she is (Coral_24: 0.8 from the edge, back in the sand in 2 s).
+			if (preferFirm && (Drop(h, p, -1f) || Drop(h, p, 1f)))
+			{
+				d += 1000f;
 			}
 			if (d < best && (sameSideAs == null || !GateLockout.Between(sameSideAs.Value, p)))
 			{
