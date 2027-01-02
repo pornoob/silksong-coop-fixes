@@ -294,10 +294,12 @@ internal static class SafeSpot
 	// What makes a spot unsafe: quicksand (SandRegion) or a hazard collider (spikes, acid, sink...) around the
 	// hero's body or just under the feet. Null if the spot is fine. With onLift (the lift the hero at pos stands on),
 	// that lift's own damagers don't count: a cage lift carries a 'Crusher' under its floor, which hurts only what
-	// the lift lands on, never whoever rides inside.
+	// the lift lands on, never whoever rides inside. A hazard that lies whole under the floor at pos doesn't count
+	// either (Dock_09: the lava under the arena's walkway made every spot on it "LAVA"); without that floor it does.
 	public static string Danger(Vector3 pos, LiftControl onLift = null)
 	{
 		var probes = new[] { (Vector2)pos, (Vector2)pos + new Vector2(0f, -1.2f), (Vector2)pos + new Vector2(0f, -2f) };
+		bool onFloor = Floor(pos, out float floorY);
 		foreach (Vector2 p in probes)
 		{
 			foreach (Collider2D c in Physics2D.OverlapCircleAll(p, 0.8f))
@@ -312,13 +314,35 @@ internal static class SafeSpot
 				}
 				DamageHero d = c.GetComponent<DamageHero>();
 				if (d != null && d.hazardType != GlobalEnums.HazardType.ENEMY && d.hazardType != GlobalEnums.HazardType.NON_HAZARD
-					&& (onLift == null || c.GetComponentInParent<LiftControl>() != onLift))
+					&& (onLift == null || c.GetComponentInParent<LiftControl>() != onLift)
+					&& (!onFloor || c.bounds.max.y > floorY - 0.2f))
 				{
 					return d.hazardType + " ('" + c.name + "')";
 				}
 			}
 		}
 		return null;
+	}
+
+	private static readonly RaycastHit2D[] floorHits = new RaycastHit2D[1];
+
+	// Solid ground under the whole body at pos: three rays (centre and 0.6 to each side, as the probes look sideways too),
+	// triggers left out. y = the lowest of the three. False at a ledge's edge, in the air or starting inside a collider.
+	private static bool Floor(Vector2 pos, out float y)
+	{
+		y = float.MaxValue;
+		var filter = new ContactFilter2D();
+		filter.SetLayerMask(8448); // the mod's ground mask
+		filter.useTriggers = false;
+		for (int i = -1; i <= 1; i++)
+		{
+			if (Physics2D.Raycast(pos + new Vector2(0.6f * i, 0f), Vector2.down, filter, floorHits, 2.8f) == 0 || floorHits[0].distance <= 0.001f)
+			{
+				return false;
+			}
+			y = Mathf.Min(y, floorHits[0].point.y);
+		}
+		return true;
 	}
 
 	// The lift a hero stands on: the LiftControl her parent belongs to (a cage lift parents the rider to its 'Inside
@@ -481,8 +505,10 @@ internal static class SafeSpot
 		}
 	}
 
-	// The remembered safe footing closest to near, still free of terrain and danger.
-	public static bool Nearest(HeroController h, Vector3 near, out Vector3 pos)
+	// The remembered safe footing closest to near, still free of terrain and danger. With sameSideAs, only footings
+	// with no closed arena gate between them and that point: a footing from before the fight may be outside the
+	// arena, and the mod then takes the other player out there too (Dock_09, 2027-01-02).
+	public static bool Nearest(HeroController h, Vector3 near, out Vector3 pos, Vector3? sameSideAs = null)
 	{
 		pos = Vector3.zero;
 		if (recentScene != UnityEngine.SceneManagement.SceneManager.GetActiveScene().name)
@@ -499,7 +525,7 @@ internal static class SafeSpot
 				continue;
 			}
 			float d = Vector2.Distance(p, near);
-			if (d < best)
+			if (d < best && (sameSideAs == null || !GateLockout.Between(sameSideAs.Value, p)))
 			{
 				best = d;
 				pos = p;
@@ -514,24 +540,31 @@ internal static class SafeSpot
 	{
 		HeroController hero = HeroController.UnsafeInstance;
 		Vector3 near = hero != null ? hero.transform.position : Vector3.zero;
+		Vector3? side = null;
 		try
 		{
 			var p2 = (HeroController)AccessTools.Property(AccessTools.TypeByName("SilksongCoop.PlayerTwo"), "Hero").GetValue(null);
 			if (p2 != null && p2.gameObject.activeInHierarchy)
 			{
 				near = p2.transform.position;
+				side = near;
 			}
 		}
 		catch
 		{
 		}
-		if (Nearest(hero, near, out pos))
+		if (Nearest(hero, near, out pos, side))
 		{
 			pos.z = hero.transform.position.z;
 			return true;
 		}
 		if (!GetRoomRespawn(out pos))
 		{
+			return false;
+		}
+		if (side != null && GateLockout.Between(side.Value, pos))
+		{
+			Plugin.Log.LogInfo($"[Hazard fix] the room's hazard respawn {pos} is behind a closed arena gate; not using it");
 			return false;
 		}
 		if (InSolid(hero, pos))
@@ -599,6 +632,10 @@ internal static class P1HazardReturnPatch
 			how = "safe footing";
 			__result = safe;
 			lastSpot = safe;
+		}
+		else
+		{
+			Plugin.Log.LogInfo($"[Hazard fix] P1 returns at the mod's spot {__result} ({why}; {how}): no safe footing on P2's side");
 		}
 	}
 }
@@ -853,28 +890,38 @@ internal static class P2ReturnPatch
 			// before the move: after a hazard death that is where the hazard killed her, so the nearest footing was the
 			// bottom of the spike pit she had just died in (Arborium_05, 2026-12-18).
 			Vector3 near;
+			Vector3 side; // no closed arena gate between this point and the footing
 			string nearWhat;
 			if (!down && p1 != null)
 			{
 				near = p1.transform.position;
+				side = near;
 				nearWhat = "P1";
 			}
 			else if (down && cocoonActive() && cocoonForP1() && cocoonHere())
 			{
 				near = cocoonPos();
+				side = near;
 				nearWhat = "P1's cocoon";
 			}
 			else if (down && SafeSpot.GetRoomRespawn(out near))
 			{
+				side = before; // the respawn point may be outside the arena she was fighting in
 				nearWhat = "the room's hazard respawn";
 			}
 			else
 			{
 				near = before;
+				side = before;
 				nearWhat = "P2's spot before the move";
 			}
-			if (why == null || !SafeSpot.Nearest(p2, near, out Vector3 safe))
+			if (why == null)
 			{
+				return;
+			}
+			if (!SafeSpot.Nearest(p2, near, out Vector3 safe, side))
+			{
+				Plugin.Log.LogInfo($"[Hazard fix] P2 stays at {at} ({why}): no safe footing known on that side");
 				return;
 			}
 			safe.z = at.z;

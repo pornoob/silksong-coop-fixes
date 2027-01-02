@@ -756,7 +756,7 @@ internal static class SlideFix
 		}
 	}
 
-	// ---- Manual rescue: "unstick", "bring p1", "bring p2" in the command file, polled once per second. ----
+	// ---- Manual rescue: "unstick", "bring p1|p2", "move p1|p2|both X Y" in the command file, polled once per second. ----
 
 	private static string commandPath;
 	private static float nextCheck;
@@ -783,6 +783,7 @@ internal static class SlideFix
 			{
 				return;
 			}
+			File.WriteAllText(commandPath, ""); // before running it: a command that throws must not repeat every second
 			int end = 0;
 			while (end < text.Length && !char.IsWhiteSpace(text[end]))
 			{
@@ -799,11 +800,14 @@ internal static class SlideFix
 			{
 				OutOfRoom.Bring(string.Equals(arg, "p2", StringComparison.OrdinalIgnoreCase));
 			}
+			else if (string.Equals(cmd, "move", StringComparison.OrdinalIgnoreCase))
+			{
+				OutOfRoom.MoveTo(arg);
+			}
 			else
 			{
-				return;
+				Plugin.Log.LogInfo($"[Command] not understood: '{text}'");
 			}
-			File.WriteAllText(commandPath, "");
 		}
 		catch (Exception e)
 		{

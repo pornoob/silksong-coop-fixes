@@ -186,6 +186,66 @@ internal static class GateLockout
 		Plugin.Log.LogInfo($"[Gate] '{gate.name}' closed in '{gate.gameObject.scene.name}' (P1 {(Vector2)p1.transform.position}, P2 {(Vector2)p2.transform.position}); watching for P2 shut out");
 	}
 
+	// Takes a hero off a lift or moving platform as the mod does before its own moves.
+	internal static void Unparent(HeroController h)
+	{
+		if (Look())
+		{
+			clearParent(h);
+		}
+		else if (h.transform.parent != null)
+		{
+			h.SetHeroParent(null);
+		}
+	}
+
+	private static bool modGateLooked;
+	private static Func<Vector2, Vector2, GameObject> modGateBetween; // CoopArenaGates: the gates closed by "BG CLOSE"
+
+	// A closed arena gate (the mod's list or ours) stands between the two points: the same test that decides P2 is locked out.
+	internal static bool Between(Vector2 a, Vector2 b)
+	{
+		if (!modGateLooked)
+		{
+			modGateLooked = true;
+			try
+			{
+				modGateBetween = AccessTools.MethodDelegate<Func<Vector2, Vector2, GameObject>>(AccessTools.Method(AccessTools.TypeByName("SilksongCoop.CoopArenaGates"), "GateBetween"));
+			}
+			catch (Exception e)
+			{
+				Plugin.Log.LogWarning("[Gate] the mod's arena gates not readable, safe footings aren't checked against them: " + e.Message);
+			}
+		}
+		if (modGateBetween != null && modGateBetween(a, b) != null)
+		{
+			return true;
+		}
+		return closed.Count > 0 && ClosedBetween(a, b, out _) != null;
+	}
+
+	private static Closed ClosedBetween(Vector2 a, Vector2 b, out Collider2D by)
+	{
+		by = null;
+		foreach (RaycastHit2D h in Physics2D.LinecastAll(a, b))
+		{
+			Collider2D col = h.collider;
+			if (col == null || col.isTrigger)
+			{
+				continue;
+			}
+			foreach (Closed c in closed)
+			{
+				if (c.Gate != null && col.transform.IsChildOf(c.Gate.transform))
+				{
+					by = col;
+					return c;
+				}
+			}
+		}
+		return null;
+	}
+
 	internal static void Tick()
 	{
 		if (Enabled == null || !Enabled.Value || broken)
@@ -245,29 +305,7 @@ internal static class GateLockout
 			return;
 		}
 		Vector2 a = p1.transform.position, b = p2.transform.position;
-		Closed hit = null;
-		Collider2D by = null;
-		foreach (RaycastHit2D h in Physics2D.LinecastAll(a, b))
-		{
-			Collider2D col = h.collider;
-			if (col == null || col.isTrigger)
-			{
-				continue;
-			}
-			foreach (Closed c in closed)
-			{
-				if (col.transform.IsChildOf(c.Gate.transform))
-				{
-					hit = c;
-					by = col;
-					break;
-				}
-			}
-			if (hit != null)
-			{
-				break;
-			}
-		}
+		Closed hit = ClosedBetween(a, b, out Collider2D by);
 		if (hit == null)
 		{
 			return;

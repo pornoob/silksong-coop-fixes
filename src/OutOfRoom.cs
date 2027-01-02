@@ -441,6 +441,107 @@ internal static class OutOfRoom
 			? $"[Command] bring {who.ToLowerInvariant()}: {who} moved from {from} to {to} ({which}); before: {state}"
 			: $"[Command] bring {who.ToLowerInvariant()}: no safe spot found for {who}; state: {state}");
 	}
+
+	// A player not taking part in the move (null) counts as free.
+	private static bool Free(HeroController h)
+	{
+		if (h == null)
+		{
+			return true;
+		}
+		HeroWaterController water = h.GetComponent<HeroWaterController>();
+		return !h.controlReqlinquished && h.acceptingInput && (water == null || !water.IsInWater);
+	}
+
+	private static bool Ground(Vector2 from, out float y)
+	{
+		var filter = new ContactFilter2D();
+		filter.SetLayerMask(8448); // the mod's ground mask
+		filter.useTriggers = false;
+		var hits = new RaycastHit2D[1];
+		bool hit = Physics2D.Raycast(from, Vector2.down, filter, hits, 8f) > 0 && hits[0].distance > 0.001f;
+		y = hit ? hits[0].point.y : 0f;
+		return hit;
+	}
+
+	// "move p1|p2|both X Y": puts one or both players at a point of the room. Both in the same frame, so that a closed
+	// arena gate never stands between them (the mod would take P2 to P1). All or nothing.
+	internal static void MoveTo(string arg)
+	{
+		string[] a = arg.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+		string who = a.Length > 0 ? a[0].ToLowerInvariant() : "";
+		var inv = System.Globalization.CultureInfo.InvariantCulture;
+		const System.Globalization.NumberStyles num = System.Globalization.NumberStyles.Float;
+		if (a.Length != 3 || (who != "p1" && who != "p2" && who != "both")
+			|| !float.TryParse(a[1], num, inv, out float x) || !float.TryParse(a[2], num, inv, out float y)
+			|| float.IsNaN(x) || float.IsInfinity(x) || float.IsNaN(y) || float.IsInfinity(y))
+		{
+			Plugin.Log.LogInfo($"[Command] move: not understood '{arg}' (move p1|p2|both X Y)");
+			return;
+		}
+		GameManager gm = GameManager.instance;
+		if (!Bind() || !Coop.P2Exists() || gm == null || gm.GameState != GlobalEnums.GameState.PLAYING || gm.IsInSceneTransition)
+		{
+			Plugin.Log.LogInfo($"[Command] move {who}: not now (no co-op running, paused or in a transition)");
+			return;
+		}
+		HeroController p1 = who != "p2" ? Coop.P1Hero() : null;
+		HeroController p2 = who != "p1" && !p2Parked() ? Coop.P2Hero() : null;
+		if ((who != "p2" && (p1 == null || !Movable(p1, false))) || (who != "p1" && (p2 == null || !Movable(p2, true))))
+		{
+			Plugin.Log.LogInfo($"[Command] move {who}: a player can't be moved now (absent, parked, down, dead, respawning or in a transition)");
+			return;
+		}
+		// Only players free to move: one held, swimming or in a scripted moment is left to "bring" and "unstick".
+		if (GrabOwner.PausesRescue() || CutsceneFollow() || (p2 != null && P2Held.Reason(p2) != null) || !Free(p1) || !Free(p2))
+		{
+			Plugin.Log.LogInfo($"[Command] move {who}: a player is held, in water, in a cutscene or without control; nobody moved");
+			return;
+		}
+		HeroController any = p1 != null ? p1 : p2;
+		Vector3 to = new Vector3(x, y, 0f);
+		bool inside = InRoom(to, 0f) && !Outside(to);
+		if (inside && !SafeSpot.InSolid(any, to))
+		{
+			if (!Ground(to, out float groundY))
+			{
+				Plugin.Log.LogInfo($"[Command] move {who}: no ground within 8 units below {(Vector2)to} in '{Scene()}'; nobody moved");
+				return;
+			}
+			// Standing on it, whatever height was asked for.
+			Collider2D body = any.GetComponent<Collider2D>();
+			y = groundY + (body != null && body.enabled ? any.transform.position.y - body.bounds.min.y : 1.57f) + 0.05f;
+			to.y = y;
+		}
+		string bad = !inside || Outside(to) ? "outside the room" : SafeSpot.InSolid(any, to) ? "inside the terrain"
+			: UnderSand(to) ? "under the quicksand" : SafeSpot.Danger(to);
+		if (bad != null)
+		{
+			Plugin.Log.LogInfo($"[Command] move {who}: {(Vector2)to} in '{Scene()}' is {bad}; nobody moved");
+			return;
+		}
+		string log = "";
+		for (int k = 0; k < 2; k++)
+		{
+			HeroController h = k == 0 ? p1 : p2;
+			if (h == null)
+			{
+				continue;
+			}
+			Vector3 from = h.transform.position;
+			Vector3 dest = new Vector3(x, y, from.z);
+			Coop.RunAs(h, () =>
+			{
+				GateLockout.Unparent(h);
+				Place(h, dest);
+			});
+			Watch w = k == 0 ? w1 : w2;
+			Reset(w);
+			w.cooldownUntil = Time.unscaledTime + 2f;
+			log += $" P{k + 1} {(Vector2)from} -> {(Vector2)dest};";
+		}
+		Plugin.Log.LogInfo($"[Command] move {who} in '{Scene()}':{log}");
+	}
 }
 
 // The game's pause (pause menu, inventory/big map) saves the body position and velocity of gm.hero_ctrl and puts
