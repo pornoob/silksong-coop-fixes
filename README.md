@@ -26,7 +26,7 @@ para *Hollow Knight: Silksong* (GOG 1.0.30000). No reemplaza al mod: lo parchea 
 - **Entregas de los mensajeros (opcional, apagado):** `Comfort.DeliveriesDontBreak` hace que el encargo no se dañe por golpes ni por tiempo.
 - **Agua y planeo:** vigilantes para no quedar trabadas.
 - **Bestia Campana:** las dos montadas durante el viaje; P2 puede pedirlo aunque P1 esté lejos (`Fixes.BellBeastSeesP2`).
-- **Viaje en la Bestia Campana:** P2 sale en el video del viaje, sentada detrás de P1 y tocando el Needolin, con sus colores (`Fixes.BellRideShowsP2`; melodía: `Fixes.BellRideMelody`). Usa los sprites y el sonido que el juego ya tiene cargados; sin confirmar en juego.
+- **Viaje en la Bestia Campana:** P2 sale en el video del viaje, sentada detrás de P1 y tocando el Needolin, con sus colores (`Fixes.BellRideShowsP2`; melodía: `Fixes.BellRideMelody`). Usa los sprites y el sonido que el juego ya tiene cargados.
 - **Compuertas de jefes:** si una cae primero al foso, la otra llega con ella antes de quedar encerrada fuera (`Fixes.GateLockout`).
 - **Agarres (Swamp Barnacle):** el agarre es de quien tocó la lengua, que se suelta con su propio mando (`Fixes.GrabBelongsToToucher`).
 - **Ascensores con palanca:** salen al instante y no se devuelven por un segundo golpe casi simultáneo ni por la placa de llamada.
