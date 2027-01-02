@@ -583,6 +583,13 @@ internal static class GrabGuard
 		{
 			return "memory or non-gameplay scene";
 		}
+		// Floating still in the water is exactly "no control, no gravity, not moving". FloatFix takes care of a swim state
+		// left on out of the water.
+		HeroWaterController water = h.GetComponent<HeroWaterController>();
+		if (h.cState.swimming && water != null && water.IsInWater)
+		{
+			return "swimming";
+		}
 		Transform parent = h.transform.parent;
 		if (parent != null && parent.GetComponentInParent<HealthManager>() == null)
 		{
