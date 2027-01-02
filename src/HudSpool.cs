@@ -1066,6 +1066,7 @@ internal static class HudSpool
 		chunkOn.Clear();
 		eatenChunk = -1;
 		eatenEffect = null; // destroyed with the root
+		HudCharmP2.Reset();
 		idleLib = null;
 		p1ChunkParentT = null;
 		maggotKind.Clear();
@@ -1216,6 +1217,7 @@ internal static class HudSpool
 			am = AllocDiag.Begin();
 		}
 		ApplyOwnSpoolParts(ext, basic);
+		HudCharmP2.Tick(root.transform, holder.transform, p1Spool, capRAnchored ?? capR, delta, ext);
 		SyncSlots();
 		for (int i = 0; i < toolIcons.Count; i++)
 		{

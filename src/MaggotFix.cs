@@ -153,6 +153,23 @@ internal static class MaggotRegionSpool
 
 	internal static HeroController Inside(MaggotRegion region) => insideHero(region);
 
+	private static readonly List<MaggotRegion> regions =
+		(List<MaggotRegion>)AccessTools.Field(typeof(MaggotRegion), "_insideRegions").GetValue(null);
+
+	// This hero is in maggot water (MaggotRegion.IsInsideAny is true for either).
+	internal static bool InWater(HeroController h)
+	{
+		if (h == null)
+		{
+			return false;
+		}
+		for (int i = 0; i < regions.Count; i++)
+		{
+			if (regions[i] != null && insideHero(regions[i]) == h) return true;
+		}
+		return MaggotCharmPerPlayer.IsSecond(h);
+	}
+
 	// The hero MaggotRegion is acting for right now (null otherwise).
 	internal static HeroController Acting;
 
@@ -388,7 +405,9 @@ internal static class UnMaggotForHero
 [HarmonyPatch]
 internal static class MaggotCharmPerPlayer
 {
-	private const int Spent = 3; // as in the game
+	internal const int Spent = 3; // as in the game
+	internal static int P2Hits => p2In && PlayerData.instance != null ? PlayerData.instance.MaggotCharmHits : p2Hits;
+	internal static bool IsSecond(HeroController h) => second != null && second == h;
 	private static int p1Hits, p2Hits;
 	private static bool p2In;
 	private static Coroutine wear;
@@ -470,6 +489,7 @@ internal static class MaggotCharmPerPlayer
 			second = hc;
 			wearRegion = region;
 			wear = region.StartCoroutine(WearSecond(hc));
+			EventRegister.SendEvent(EventRegisterEvents.MaggotCheck); // the game's enter code, which sends it, is skipped
 		}
 	}
 
@@ -484,6 +504,7 @@ internal static class MaggotCharmPerPlayer
 			}
 			wear = null;
 			wearRegion = null;
+			EventRegister.SendEvent(EventRegisterEvents.MaggotCheck);
 		}
 	}
 
@@ -510,6 +531,7 @@ internal static class MaggotCharmPerPlayer
 			second = null;
 			wear = null;
 			wearRegion = null;
+			EventRegister.SendEvent(EventRegisterEvents.MaggotCheck);
 		}
 	}
 
@@ -569,44 +591,52 @@ internal static class MaggotRegionContext
 		}
 		return e;
 	}
+}
 
-	[HarmonyPostfix]
-	[HarmonyPatch("HeroInMaggotRegion")]
-	private static void RoutinePostfix(MaggotRegion __instance, ref System.Collections.IEnumerator __result)
+// The water's per-frame charm wear, in the context of the hero the region tracks now. On the coroutine's MoveNext, not on
+// HeroInMaggotRegion: that one only creates it, and a patch on it was "applied" but never ran (2027-01-02: P2's water wore
+// out P1's charm); probably so small that the runtime inlines it into its caller.
+[HarmonyPatch]
+internal static class MaggotWearContext
+{
+	private static AccessTools.FieldRef<object, MaggotRegion> regionOf;
+	private static bool logged;
+
+	private static System.Reflection.MethodBase TargetMethod()
 	{
-		HeroController hero = MaggotRegionSpool.Inside(__instance);
-		if (hero != null && Coop.Bind() && Coop.P2Exists())
+		System.Reflection.MethodInfo next = AccessTools.EnumeratorMoveNext(AccessTools.Method(typeof(MaggotRegion), "HeroInMaggotRegion"))
+			?? throw new MissingMethodException("MaggotRegion.HeroInMaggotRegion.MoveNext");
+		regionOf = AccessTools.FieldRefAccess<object, MaggotRegion>(AccessTools.Field(next.DeclaringType, "<>4__this"));
+		return next;
+	}
+
+	private static void Prefix(object __instance, out bool __state)
+	{
+		__state = false;
+		if (!Coop.Bind() || !Coop.P2Exists() || Coop.InP2())
 		{
-			__result = InContext(__result, __instance, hero);
+			return;
+		}
+		MaggotRegion region = regionOf(__instance);
+		if (region != null && MaggotRegionSpool.Inside(region) == Coop.P2Hero())
+		{
+			Coop.EnterP2();
+			__state = true;
+			if (!logged)
+			{
+				logged = true;
+				Plugin.Log.LogInfo("[Maggots] the water wears P2's own charm (logged once)");
+			}
 		}
 	}
 
-	private static System.Collections.IEnumerator InContext(System.Collections.IEnumerator inner, MaggotRegion region, HeroController hero)
+	private static Exception Finalizer(bool __state, Exception __exception)
 	{
-		bool more = false;
-		Action step = () => more = inner.MoveNext();
-		while (hero != null)
+		if (__state)
 		{
-			// The game's routine wears the charm of whoever the region tracks now, not who it started with.
-			HeroController now = MaggotRegionSpool.Inside(region);
-			if (now != null)
-			{
-				hero = now;
-			}
-			if (Coop.P2Exists())
-			{
-				Coop.RunAs(hero, step);
-			}
-			else
-			{
-				step();
-			}
-			if (!more)
-			{
-				yield break;
-			}
-			yield return inner.Current;
+			Coop.ExitP2();
 		}
+		return __exception;
 	}
 }
 
