@@ -804,6 +804,10 @@ internal static class SlideFix
 			{
 				OutOfRoom.MoveTo(arg);
 			}
+			else if (string.Equals(cmd, "warp", StringComparison.OrdinalIgnoreCase))
+			{
+				OutOfRoom.WarpTo(arg);
+			}
 			else
 			{
 				Plugin.Log.LogInfo($"[Command] not understood: '{text}'");

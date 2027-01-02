@@ -464,6 +464,43 @@ internal static class OutOfRoom
 		return hit;
 	}
 
+	// "warp SCENE GATE": both players to another room, through the mod's own debug warp (it checks the scene and the gate).
+	internal static void WarpTo(string arg)
+	{
+		string[] a = arg.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+		if (a.Length != 2)
+		{
+			Plugin.Log.LogInfo($"[Command] warp: not understood '{arg}' (warp SCENE GATE)");
+			return;
+		}
+		GameManager gm = GameManager.instance;
+		if (!Bind() || !Coop.P2Exists() || gm == null || gm.isPaused || gm.GameState != GlobalEnums.GameState.PLAYING || gm.IsInSceneTransition)
+		{
+			Plugin.Log.LogInfo("[Command] warp: not now (no co-op running, paused or in a transition)");
+			return;
+		}
+		HeroController p1 = Coop.P1Hero();
+		HeroController p2 = p2Parked() ? null : Coop.P2Hero();
+		if (p1 == null || p2 == null || !Movable(p1, false) || !Movable(p2, true)
+			|| GrabOwner.PausesRescue() || CutsceneFollow() || P2Held.Reason(p2) != null || !Free(p1) || !Free(p2))
+		{
+			Plugin.Log.LogInfo("[Command] warp: both players must be standing and free to move; nobody moved");
+			return;
+		}
+		Type warp = AccessTools.TypeByName("SilksongCoop.DebugWarp");
+		Type target = warp != null ? AccessTools.Inner(warp, "WarpTarget") : null;
+		var run = target != null ? AccessTools.Method(warp, "Warp", new[] { target }) : null;
+		if (run == null)
+		{
+			Plugin.Log.LogInfo("[Command] warp: this version of the co-op mod has no debug warp");
+			return;
+		}
+		object to = Activator.CreateInstance(target, "command", a[0], a[1], null);
+		object ok = null;
+		Coop.RunAs(p1, () => ok = run.Invoke(null, new[] { to }));
+		Plugin.Log.LogInfo($"[Command] warp to '{a[0]}' gate '{a[1]}': {(ok is true ? "started" : "refused by the mod")}");
+	}
+
 	// "move p1|p2|both X Y": puts one or both players at a point of the room. Both in the same frame, so that a closed
 	// arena gate never stands between them (the mod would take P2 to P1). All or nothing.
 	internal static void MoveTo(string arg)
