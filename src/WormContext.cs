@@ -32,6 +32,10 @@
 //  - Si la heroína de una FSM desaparece o queda aparcada a mitad de secuencia, o la secuencia dura más de 10 s, esa FSM
 //    vuelve a Idle limpia (y en el segundo caso a la atrapada se le devuelven cuerpo, gravedad y control).
 //  - Los trackers de los gusanos cuentan también a P2: salen junto a la que esté en la arena.
+//  - El toque de un gusano a P2 llega siempre (WormTouchP2Patch). El mod pasa los triggers de escena de P2 por su "traer a
+//    P1" y descarta la entrada si ahora no puede traerlo (P1 caído, en un banco, en una escena...): con P1 en el capullo,
+//    el roce se perdía (Coral_24, 2027-01-01). Y el manejador del juego corre en contexto P2 cuando toca P2: su
+//    CanTakeDamageIgnoreInvul lee playerData.isInvincible, que en contexto P1 es el de P1 (puesto mientras la agarran).
 //  - HitFix no redirige el SINK del gusano: el del original va a P1 y el de la copia a P2 (WormContextPatch.SinkTarget).
 using System;
 using System.Collections.Generic;
@@ -266,6 +270,12 @@ internal static class WormContextPatch
 	{
 		HeroController p2 = p2Hero();
 		return p2 != null && p2.gameObject.activeInHierarchy && !p2Parked();
+	}
+
+	// P2 can be grabbed: out, not parked, not down (the game's own CanTakeDamage checks come later, in its handler).
+	internal static bool P2CanBeTouched(Collider2D other)
+	{
+		return On && p2Exists() && P2Usable() && !p2Down() && other.GetComponentInParent<HeroController>() == p2Hero();
 	}
 
 	private static bool HasCopy(Worm w) => w.CopyWorm != null && w.Copy != null;
@@ -561,6 +571,10 @@ internal static class WormContextPatch
 
 	internal static void SetTouching(HeroController h) => touching = h;
 
+	internal static void EnterP2() => enterP2();
+
+	internal static void ExitP2() => exitP2();
+
 	// The hero the worm whose damager is 'go' is grabbing right now (for HitFix: the SINK hit goes there).
 	// A worm sequence is running on P2 (for the camera: she is being dragged away).
 	internal static bool HoldsP2()
@@ -771,9 +785,10 @@ internal static class WormTouchPatch
 		yield return AccessTools.Method(typeof(RangeAttackGroup), "OnCustomDamageTriggerEntered");
 	}
 
-	private static void Prefix(Collider2D collision, out bool __state)
+	// __state: 0 nothing, 1 toucher set, 2 toucher set and P2's context entered.
+	private static void Prefix(Collider2D collision, out int __state)
 	{
-		__state = false;
+		__state = 0;
 		try
 		{
 			if (collision == null || collision.gameObject.layer != 20)
@@ -786,7 +801,13 @@ internal static class WormTouchPatch
 				return;
 			}
 			WormContextPatch.SetTouching(h);
-			__state = true;
+			__state = 1;
+			// The handler's damage checks read the player data of the context: P2's for P2's touch.
+			if (WormContextPatch.P2CanBeTouched(collision))
+			{
+				WormContextPatch.EnterP2();
+				__state = 2;
+			}
 		}
 		catch (Exception e)
 		{
@@ -794,13 +815,92 @@ internal static class WormTouchPatch
 		}
 	}
 
-	private static Exception Finalizer(bool __state, Exception __exception)
+	private static Exception Finalizer(int __state, Exception __exception)
 	{
-		if (__state)
+		if (__state == 2)
+		{
+			WormContextPatch.ExitP2();
+		}
+		if (__state != 0)
 		{
 			WormContextPatch.SetTouching(null);
 		}
 		return __exception;
+	}
+}
+
+// A worm's damage trigger always sees P2. The mod routes P2's body in every scene trigger through ShouldIgnore, which
+// drops the enter whenever P1 couldn't be pulled to her (P1 down, at a bench, in a cutscene...); a worm's touch is damage,
+// not an event, and a dropped enter is not repeated while she stays in contact.
+[HarmonyPatch]
+internal static class WormTouchP2Patch
+{
+	private static readonly AccessTools.FieldRef<RangeAttackGroup, TriggerEnterEvent> groupDamage = AccessTools.FieldRefAccess<RangeAttackGroup, TriggerEnterEvent>("customDamageTrigger");
+	private static readonly AccessTools.FieldRef<RangeAttacker, TriggerEnterEvent> attackerDamage = AccessTools.FieldRefAccess<RangeAttacker, TriggerEnterEvent>("customDamageTrigger");
+	private static readonly HashSet<int> damagers = new HashSet<int>();
+	private static bool scanned, logged, failedOnce;
+
+	private static MethodBase TargetMethod()
+	{
+		SceneManager.sceneLoaded -= OnLoaded;
+		SceneManager.sceneLoaded += OnLoaded;
+		SceneManager.sceneUnloaded -= OnUnloaded;
+		SceneManager.sceneUnloaded += OnUnloaded;
+		return AccessTools.Method(AccessTools.TypeByName("SilksongCoop.Patches.SceneTriggerGuard"), "ShouldIgnore");
+	}
+
+	private static void OnLoaded(Scene s, LoadSceneMode m) => scanned = false;
+
+	private static void OnUnloaded(Scene s) => scanned = false;
+
+	// One scan after scenes change (the worms are placed in them, none is spawned later).
+	private static bool IsWormDamager(TriggerEnterEvent t)
+	{
+		if (!scanned)
+		{
+			scanned = true;
+			damagers.Clear();
+			logged = false;
+			foreach (RangeAttackGroup g in UnityEngine.Object.FindObjectsByType<RangeAttackGroup>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+			{
+				TriggerEnterEvent d = groupDamage(g);
+				if (d != null) damagers.Add(d.GetInstanceID());
+			}
+			foreach (RangeAttacker a in UnityEngine.Object.FindObjectsByType<RangeAttacker>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+			{
+				TriggerEnterEvent d = attackerDamage(a);
+				if (d != null) damagers.Add(d.GetInstanceID());
+			}
+		}
+		return damagers.Contains(t.GetInstanceID());
+	}
+
+	private static bool Prefix(Component receiver, Collider2D other, string kind, ref bool __result)
+	{
+		try
+		{
+			if (!(receiver is TriggerEnterEvent t) || other == null || (other.gameObject.layer != 20 && other.gameObject.layer != 9)
+				|| !IsWormDamager(t) || !WormContextPatch.P2CanBeTouched(other))
+			{
+				return true;
+			}
+			if (!logged && kind.EndsWith("enter"))
+			{
+				logged = true;
+				Plugin.Log.LogInfo($"[Worm] '{t.name}' touches P2: always let through, whatever P1 is doing (logged once per room)");
+			}
+			__result = false;
+			return false;
+		}
+		catch (Exception e)
+		{
+			if (!failedOnce)
+			{
+				failedOnce = true;
+				Plugin.Log.LogWarning("[Worm] P2 touch: " + e);
+			}
+			return true;
+		}
 	}
 }
 
